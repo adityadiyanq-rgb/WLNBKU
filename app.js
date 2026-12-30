@@ -1173,11 +1173,27 @@ function gKeluar() {
   };
 }
 async function simpanKl(l) { const pt = usaha, r = await api('simpanKeluar', l); if (saya && usaha === pt) { pasang('barang', r.barang); perbarui('dash', 'acuan'); } return r.id; }
+const bisaUbah = x => x.id[0] === 'K' && (boleh('admin') || T(x.oleh) === T(saya.nama));
 function gDaftarKeluar() {
   const el = $('#kld'); if (!el) return;
   if (!$('#klc')) { el.innerHTML = '<div class="baris"><b>Daftar barang keluar</b><input type="search" id="klc" class="cr" placeholder="Cari barang, kode, atau nama" aria-label="Cari barang keluar"></div><div id="klt"></div>'; $('#klc').value = kl.cari; $('#klc').oninput = e => { kl.cari = e.target.value; gDaftarKeluar(); }; }
   const q = T(kl.cari).split(/\s+/).filter(Boolean), l = barisKeluar().filter(x => q.every(k => T(x.s.join(' ')).includes(k)));
-  $('#klt').innerHTML = l.length ? `<div class="tw" style="max-height:560px"><table><thead><tr>${JKL.map((j, i) => `<th class="${i === 6 || i === 7 ? 'n' : ''}">${j}</th>`).join('')}<th></th></tr></thead><tbody>${l.slice(0, 300).map(x => `<tr><td>${tglKeluar(x.s)}</td><td><b>${esc(x.s[1])}</b></td>${x.s.slice(2, 6).map(v => `<td>${esc(v)}</td>`).join('')}<td class="n">${num(x.qty)}</td><td class="n">${x.sisa ? `<span class="lc">${num(x.sisa)}</span>` : '<span class="lc g">0</span>'}</td><td>${esc(x.s[8])}</td><td>${x.id[0] === 'K' && x.sisa === x.qty && (boleh('admin') || T(x.oleh) === T(saya.nama)) ? `<button class="btn alt kecil" data-bt="${esc(x.id)}">Batalkan</button>` : ''}</td></tr>`).join('')}</tbody></table></div>${l.length > 300 ? `<small>300 dari ${num(l.length)} baris</small>` : ''}` : '<p class="empty">Belum ada barang keluar</p>';
+  $('#klt').innerHTML = l.length ? `<div class="tw" style="max-height:560px"><table><thead><tr>${JKL.map((j, i) => `<th class="${i === 6 || i === 7 ? 'n' : ''}">${j}</th>`).join('')}<th></th></tr></thead><tbody>${l.slice(0, 300).map(x => `<tr><td>${tglKeluar(x.s)}</td><td><b>${esc(x.s[1])}</b></td>${x.s.slice(2, 6).map(v => `<td>${esc(v)}</td>`).join('')}<td class="n">${kl.ubah === x.id ? `<input class="uq" inputmode="decimal" value="${num(x.qty)}" aria-label="QTY ${esc(x.s[1])}"><div class="aks"><button class="btn kecil" data-us>Simpan</button><button class="btn alt kecil" data-ub="">Batal</button></div>` : bisaUbah(x) ? `<button class="uqb" data-ub="${esc(x.id)}" aria-label="Ubah QTY ${esc(x.s[1])}">${num(x.qty)}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg></button>` : num(x.qty)}</td><td class="n">${x.sisa ? `<span class="lc">${num(x.sisa)}</span>` : '<span class="lc g">0</span>'}</td><td>${esc(x.s[8])}</td><td>${bisaUbah(x) && x.sisa === x.qty && kl.ubah !== x.id ? `<button class="btn alt kecil" data-bt="${esc(x.id)}">Batalkan</button>` : ''}</td></tr>`).join('')}</tbody></table></div>${l.length > 300 ? `<small>300 dari ${num(l.length)} baris</small>` : ''}` : '<p class="empty">Belum ada barang keluar</p>';
+  el.querySelectorAll('[data-ub]').forEach(b => b.onclick = () => { kl.ubah = b.dataset.ub; gDaftarKeluar(); const i = $('.uq', el); if (i) { i.focus(); i.select(); } });
+  const u = $('.uq', el), us = $('[data-us]', el);
+  if (u) {
+    const x = l.find(y => y.id === kl.ubah), pakai = bulat(x.qty - x.sisa), y = itemB(x.s[5]), maks = bulat((y ? y[5] : 0) + x.qty);
+    u.oninput = () => { rapiAngka(u); u.classList.remove('bad'); delete us.dataset.y; us.textContent = 'Simpan'; };
+    u.onkeydown = e => { if (e.key === 'Enter') us.click(); };
+    us.onclick = async () => {
+      const n = keAngka(u.value); if (!(n > 0) || n < pakai) { u.classList.add('bad'); return toast(n > 0 ? `QTY minimal ${num(pakai)}, karena sudah dipakai` : 'Isi QTY dulu'); }
+      if (n === x.qty) { kl.ubah = ''; return gDaftarKeluar(); }
+      if (n > maks && n > x.qty && !us.dataset.y) { us.dataset.y = 1; us.textContent = 'Tetap simpan'; return toast(`QTY melebihi stok (maksimal ${num(maks)})`); }
+      us.disabled = u.disabled = true; us.textContent = 'Menyimpan…';
+      try { const pt = usaha, r = await api('ubahKeluar', x.id, n, x.qty); if (!saya || usaha !== pt) return; pasang('barang', r); perbarui('dash', 'acuan'); kl.ubah = ''; toast('QTY barang keluar diubah'); if (page === 'keluar') { gKeluar(); gDaftarKeluar(); } }
+      catch (e) { toast(e.message); us.disabled = u.disabled = false; us.textContent = 'Simpan'; }
+    };
+  }
   el.querySelectorAll('[data-bt]').forEach(b => b.onclick = async () => { if (!b.dataset.y) { b.dataset.y = 1; b.textContent = 'Klik lagi'; return; } b.disabled = true; try { await batalKl([b.dataset.bt]); toast('Barang keluar dibatalkan'); } catch (e) { toast(e.message); } if (page === 'keluar') { gKeluar(); gDaftarKeluar(); } });
 }
 async function batalKl(id) { const pt = usaha, r = await api('batalKeluar', id); if (saya && usaha === pt) { pasang('barang', r); perbarui('dash', 'acuan'); } }
@@ -1589,7 +1605,7 @@ function gelembung(x, i) {
   if (x.tunggu) return `<div role="status" class="tng">${esc(x.teks || 'Sebentar, saya cek dulu…')}</div>`;
   if (x.bagian) return `<div>${esc(x.teks)}${x.bagian.map(y => `<h5>${esc(y.teks)}</h5>${tabelAs(y)}`).join('')}<div class="akt"><button type="button" class="btn kecil" data-ux="${i}">Unduh Excel</button></div></div>`;
   const n = x.baris ? Math.min(10, x.baris.length) : 0;
-  return `<div>${esc(x.teks).replace(/\n/g, '<br>')}${(x.poin || []).length ? `<ul>${x.poin.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}${x.akhir ? `<p>${esc(x.akhir)}</p>` : ''}${x.tujuan ? `<div class="cth">${x.tujuan.map(t => `<button type="button" data-tj="${t}">${TUJUAN[t][0]}</button>`).join('')}</div>` : ''}${tabelAs(x)}${n || (x.menu && tampilMenu(x.menu)) ? `<div class="akt">${x.batal ? `<button type="button" class="btn alt kecil" data-bk="${i}">Batalkan</button>` : ''}${n ? `<button type="button" class="btn kecil" data-ux="${i}">Unduh Excel</button>` : ''}${x.menu && tampilMenu(x.menu) ? `<button type="button" class="btn alt kecil" data-mn="${x.menu}">Buka ${esc(MENU.find(m => m[0] === x.menu)[1])}</button>` : ''}</div>` : ''}${x.contoh ? contohAs() : ''}</div>`;
+  return `<div>${esc(x.teks).replace(/\n/g, '<br>')}${(x.poin || []).length ? `<ul>${x.poin.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}${x.akhir ? `<p>${esc(x.akhir)}</p>` : ''}${x.tujuan ? `<div class="cth">${x.tujuan.map(t => `<button type="button" data-tj="${t}">${TUJUAN[t][0]}</button>`).join('')}</div>` : ''}${x.qty ? formQty(x, i) : ''}${tabelAs(x)}${n || (x.menu && tampilMenu(x.menu)) ? `<div class="akt">${x.batal ? `<button type="button" class="btn alt kecil" data-bk="${i}">Batalkan</button>` : ''}${n ? `<button type="button" class="btn kecil" data-ux="${i}">Unduh Excel</button>` : ''}${x.menu && tampilMenu(x.menu) ? `<button type="button" class="btn alt kecil" data-mn="${x.menu}">Buka ${esc(MENU.find(m => m[0] === x.menu)[1])}</button>` : ''}</div>` : ''}${x.contoh ? contohAs() : ''}</div>`;
 }
 const unduhAs = x => excel(x.nama, x.lembar || [{nama: x.nama.slice(0, 31), judul: x.judul, baris: x.baris}]);
 function gAsisten() {
@@ -1611,14 +1627,35 @@ function tujuanFoto(q) {
 function balas(h) { if (as.isi.length && as.isi[as.isi.length - 1].tunggu) as.isi[as.isi.length - 1] = h; else as.isi.push(h); if (as.isi.length > 24) as.isi.splice(0, 2); gAsisten(); }
 const kabarAs = t => { const e = $('#ass .tng'); if (e) e.textContent = t; };
 const tabelKode = l => ({judul: ['NAMA SPAREPARTS', 'PART NUMBER', 'UKURAN', 'ASET', 'KODE PAKAI', 'QTY'], baris: l.map(([k, n]) => { const x = itemB(k); return [x[1], x[2] || '-', x[3] || '-', USAHA[usaha].kode, x[0], n]; })});
-/* l: [[kode, qty]]. Yang melebihi stok tidak disimpan sendiri, tetapi disiapkan di menunya. */
-async function prosesKeluar(l, gagal) {
-  const lebih = l.filter(x => x[1] > itemB(x[0])[5]), ok = l.filter(x => x[1] <= itemB(x[0])[5]);
-  lebih.forEach(([k, n]) => { kl.isi[k] = {n: num(n), s: []}; }); if (gagal.length) kl.gagal.push(...gagal);
-  const catat = [lebih.length ? `${namaKe(lebih.map(x => itemB(x[0])[1]))} melebihi stok, jadi belum saya simpan. Periksa QTY-nya di BARANG KELUAR.` : '', gagal.length ? `${num(gagal.length)} foto barcodenya tidak terbaca dan sudah saya taruh di BARANG KELUAR.` : ''].filter(Boolean);
-  if (!ok.length) return {teks: catat.length ? 'Belum ada yang tersimpan.' : 'Tidak ada barcode yang terbaca.', poin: catat, menu: 'keluar'};
-  const id = await simpanKl(ok.map(([k, n]) => ({kode: k, qty: n})));
-  return {teks: `${num(ok.length)} barang sudah dicatat keluar.`, poin: catat, ...tabelKode(ok), nama: 'Barang keluar', menu: 'keluar', batal: id};
+/* l: [[kode, qty]]. langsung: QTY-nya sudah disebut pengguna. Selain itu, dan bila melebihi stok, QTY ditanyakan dulu. */
+async function prosesKeluar(l, gagal, langsung) {
+  if (gagal.length) kl.gagal.push(...gagal);
+  const poin = gagal.length ? [`${num(gagal.length)} foto barcodenya tidak terbaca dan sudah saya taruh di BARANG KELUAR.`] : [];
+  if (!l.length) return {teks: 'Tidak ada barcode yang terbaca.', poin: poin, menu: 'keluar'};
+  if (langsung && l.every(([k, n]) => n > 0 && n <= itemB(k)[5])) return hasilKeluar(l, poin);
+  return {teks: 'Berapa QTY yang keluar?', poin: poin, menu: 'keluar', qty: l.map(([k, n]) => { const x = itemB(k); return {k: k, nama: x[1], part: x[2], stok: x[5], sat: x[4], n: num(n)}; })};
+}
+async function hasilKeluar(l, poin) {
+  const id = await simpanKl(l.map(([k, n]) => ({kode: k, qty: n})));
+  return {teks: l.length < 4 ? `Sudah dicatat keluar: ${l.map(([k, n]) => `${itemB(k)[1]} ${num(n)} ${itemB(k)[4]}`).join(', ')}.` : `${num(l.length)} barang sudah dicatat keluar.`, poin: poin, ...tabelKode(l), nama: 'Barang keluar', menu: 'keluar', batal: id};
+}
+const lebihQ = y => keAngka(y.n) > y.stok, ketQ = y => `Stok ${num(y.stok)} ${y.sat}${lebihQ(y) ? ', QTY melebihi stok' : ''}`;
+const formQty = (x, i) => `<div class="qas">${x.qty.map((y, j) => `<label><span><b>${esc(y.nama)}</b><small>${esc(y.k)}${y.part ? ' · ' + esc(y.part) : ''}</small><small class="kst${lebihQ(y) ? ' lbhn' : ''}">${esc(ketQ(y))}</small></span><input data-qi="${i}" data-qj="${j}" inputmode="decimal" value="${esc(y.n)}" aria-label="QTY ${esc(y.nama)}"></label>`).join('')}<p class="err" role="alert">${esc(x.salah || '')}</p><div class="akt"><button type="button" class="btn kecil" data-qs="${i}">${x.yakin ? 'Tetap simpan' : 'Simpan'}</button><button type="button" class="btn alt kecil" data-qx="${i}">Batal</button></div></div>`;
+function ketikQty(e) {
+  const t = e.target; if (!('qj' in t.dataset)) return;
+  const x = as.isi[+t.dataset.qi], y = x.qty[+t.dataset.qj]; rapiAngka(t); y.n = t.value; t.classList.remove('bad');
+  const s = $('.kst', t.closest('label')); s.textContent = ketQ(y); s.classList.toggle('lbhn', lebihQ(y));
+  x.yakin = 0; x.salah = ''; const f = t.closest('.qas'); $('.err', f).textContent = ''; $('[data-qs]', f).textContent = 'Simpan';
+}
+async function simpanQty(i, b) {
+  const x = as.isi[i], f = b.closest('.qas'), pesan = s => { x.salah = s; $('.err', f).textContent = s; }; if (!x || !x.qty || as.sibuk) return;
+  const kosong = x.qty.filter(y => !(keAngka(y.n) > 0)), lebih = x.qty.filter(lebihQ);
+  if (kosong.length) { x.qty.forEach((y, j) => $(`[data-qj="${j}"]`, f).classList.toggle('bad', kosong.includes(y))); return pesan('Isi QTY dulu.'); }
+  if (lebih.length && !x.yakin) { x.yakin = 1; b.textContent = 'Tetap simpan'; return pesan('QTY melebihi stok: ' + lebih.map(y => y.nama).join(', ')); }
+  as.sibuk = true; b.disabled = true; b.textContent = 'Menyimpan…'; const siapa = saya, pt = usaha;
+  try { const h = await hasilKeluar(x.qty.map(y => [y.k, keAngka(y.n)]), x.poin); if (saya !== siapa || usaha !== pt) return; as.isi[as.isi.indexOf(x)] = h; if (page === 'keluar') gDaftarKeluar(); }
+  catch (e) { x.salah = e.message; }
+  finally { if (saya === siapa && usaha === pt) { as.sibuk = false; gAsisten(); } }
 }
 async function kirimFoto(l, teks, ke) {
   if (as.sibuk || !l.length) return;
@@ -1632,7 +1669,7 @@ async function kirimFoto(l, teks, ke) {
     if (t === 'keluar' || t === 'opname') {
       const r = await bacaKode(l, kabarAs); if (!r) return;
       const k = Object.keys(r.kode), n = (q.replace(/\bas-\S+/g, ' ').match(/\b(\d{1,5}(?:[.,]\d+)?)\b/) || [])[1];
-      if (t === 'keluar') h = await prosesKeluar(k.map(x => [x, k.length === 1 && n ? keAngka(n) || r.kode[x].length : r.kode[x].length]), r.gagal);
+      if (t === 'keluar') h = await prosesKeluar(k.map(x => [x, k.length === 1 && n ? keAngka(n) || r.kode[x].length : r.kode[x].length]), r.gagal, k.length === 1 && n);
       else {
         muatDraf(); k.forEach(x => tambahOp(x, r.kode[x])); op.gagal.push(...r.gagal); const g = r.gagal.length ? [`${num(r.gagal.length)} foto barcodenya tidak terbaca dan sudah saya taruh di STOCK OPNAME.`] : [];
         if (!k.length) h = {teks: 'Tidak ada barcode yang terbaca.', poin: g, menu: 'opname'};
@@ -1657,9 +1694,9 @@ async function kirimFoto(l, teks, ke) {
 /* Perintah tertulis: "catat keluar AS-7-WLN811-BA 2". */
 async function perintahKeluar(q) {
   if (!tampilMenu('keluar') || !/keluar/.test(q) || !/\b(input|catat|simpan|masukkan|upload|proses|tambah\w*|keluarkan)\b/.test(q)) return null;
-  const l = {}; await muatBarang();
-  for (const m of q.matchAll(/(as-\d+-wln\d+-b[ae])(?:\s*(?:=|:|x|qty|sebanyak|jumlah)?\s*(\d+(?:,\d+)?)(?![\d-]))?/g)) { const x = itemB(m[1]); if (!x) return {teks: `Kode pakai ${m[1].toUpperCase()} tidak ada di data ${USAHA[usaha].kode}.`}; l[x[0]] = (l[x[0]] || 0) + (keAngka(m[2]) || 1); }
-  return Object.keys(l).length ? prosesKeluar(Object.entries(l), []) : null;
+  const l = {}; let pas = true; await muatBarang();
+  for (const m of q.matchAll(/(as-\d+-wln\d+-b[ae])(?:\s*(?:=|:|x|qty|sebanyak|jumlah)?\s*(\d+(?:,\d+)?)(?![\d-]))?/g)) { const x = itemB(m[1]); if (!x) return {teks: `Kode pakai ${m[1].toUpperCase()} tidak ada di data ${USAHA[usaha].kode}.`}; if (!m[2]) pas = false; l[x[0]] = (l[x[0]] || 0) + (keAngka(m[2]) || 1); }
+  return Object.keys(l).length ? prosesKeluar(Object.entries(l), [], pas) : null;
 }
 async function tanya(t) {
   t = t.trim().slice(0, 500); if (!t || as.sibuk) return;
@@ -1697,12 +1734,14 @@ function bukaAsisten() {
   const gBerkas = () => { const w = $('.asb', p), n = as.berkas.length; w.innerHTML = n ? `<b>${num(n)} foto siap dikirim</b>${['keluar', 'opname', 'pemakaian'].filter(k => TUJUAN[k][1]()).map(k => `<button type="button" data-kt="${k}">${TUJUAN[k][0]}</button>`).join('')}<button type="button" data-bh aria-label="Batalkan foto">✕</button>` : ''; };
   const ambil = ke => { const l = as.berkas, v = f.elements.q.value; as.berkas = []; f.elements.q.value = ''; gBerkas(); if (ke) as.isi.push({saya: `${num(l.length)} foto ke ${TUJUAN[ke][0]}`}); kirimFoto(l, v, ke); };
   if ($('.akm input', p)) $('.akm input', p).onchange = e => { as.berkas.push(...e.target.files); e.target.value = ''; gBerkas(); f.elements.q.focus(); };
-  const f = $('.asf', p); f.onsubmit = e => { e.preventDefault(); const v = f.elements.q.value; if (as.sibuk) return; if (as.berkas.length) return ambil(); f.elements.q.value = ''; tanya(v); }; gBerkas();
+  const f = $('.asf', p); f.onsubmit = e => { e.preventDefault(); const v = f.elements.q.value; if (as.sibuk) return; if (as.berkas.length) return ambil(); f.elements.q.value = ''; tanya(v); }; gBerkas(); p.oninput = ketikQty; p.onkeydown = e => { if (e.key === 'Enter' && 'qj' in e.target.dataset) { e.preventDefault(); $('[data-qs]', e.target.closest('.qas')).click(); } };
   p.onclick = e => { const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.kt) { if (!as.sibuk) ambil(b.dataset.kt); }
     else if ('bh' in b.dataset) { as.berkas = []; gBerkas(); }
     else if (b.dataset.tj) { const t = as.tahan; as.tahan = null; if (!t || as.sibuk) return; as.isi.push({saya: TUJUAN[b.dataset.tj][0]}); kirimFoto(t.l, t.teks, b.dataset.tj); }
     else if (b.dataset.bk) { const x = as.isi[+b.dataset.bk], id = x.batal; if (!id) return; b.disabled = true; batalKl(id).then(() => { x.batal = null; as.isi.push({teks: 'Sudah saya batalkan. Barang keluar tadi dihapus dari daftar.'}); gAsisten(); if (page === 'keluar') gDaftarKeluar(); }, e => { b.disabled = false; toast(e.message); }); }
+    else if (b.dataset.qs) simpanQty(+b.dataset.qs, b);
+    else if (b.dataset.qx) { const x = as.isi[+b.dataset.qx]; if (as.sibuk) return; delete x.qty; x.teks = 'Baik, tidak jadi dicatat.'; gAsisten(); }
     else if ('cth' in b.dataset) tanya(b.textContent); else if (b.dataset.ux) unduhAs(as.isi[+b.dataset.ux]); else if (b.dataset.mn) { if (innerWidth < 860) tutupAsisten(); buka(b.dataset.mn); } };
   if (innerWidth >= 860) f.elements.q.focus();
 }
