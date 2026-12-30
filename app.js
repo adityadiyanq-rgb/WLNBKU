@@ -105,6 +105,7 @@ function terima(r) {
   (r.lihat || []).forEach(x => po.isi[x.id] = x);
   if (r.data.dash && page === 'dash') gambar(); else if (r.data.harian && page === 'dash' && D) gRen();
   if (r.data.barang && B) { if (page === 'keluar' && !kl.sibuk && !$('#klf :focus')) gKeluar(); if (page === 'keluar') gDaftarKeluar(); if (page === 'opname' && !op.sibuk && op.tab !== 'label' && !$('#opn :focus')) gOpname(); if (page === 'pemakaian' && $('#pks')) gPilihKeluar($('.card form')); }
+  if (r.data.po && page === 'pembelian' && $('#por')) gResumePO();
   if (r.data.daftar) { if (page === 'pembelian') gDaftarPO(); if (page === 'approval' && $('#apl') && !ap.tolak) gApproval(); }
 }
 /* Hitung ulang setelah ada data baru; beberapa simpanan berdekatan cukup sekali. */
@@ -233,7 +234,7 @@ const lembarStok = () => Object.values(kelompokStok()).map(k => ({nama: k[0].rep
 const lembarBudget = () => [{nama: (bulanLalu() ? 'Pembelanjaan ' : 'Budget ') + namaBulan(st.bulan), judul: [D.budget.judulKategori, ...judulBudget()], baris: barisBudget().map(x => [x.k, ...x.s])}, ...(st.bulan <= D.budget.kini ? [lembarBanding([st.bulan])] : []), ...(st.bulan === D.budget.kini ? [{nama: 'Realisasi ' + namaBulan(st.bulan), judul: [D.budget.judulKategori, ...D.budget.judulBelanja], baris: beliBln(st.bulan).map(x => [x.k, ...x.s])}] : [])];
 
 /* Animasi berhenti saat tidak terlihat, supaya perangkat tetap ringan. */
-const layar = new IntersectionObserver(l => l.forEach(x => x.target.classList.toggle('diam', !x.isIntersecting)));
+const layar = new IntersectionObserver(l => l.forEach(x => { const e = x.target; e.classList.toggle('diam', !x.isIntersecting); clearTimeout(e.jeda); e.classList.remove('lelah'); if (x.isIntersecting) e.jeda = setTimeout(() => e.classList.add('lelah'), 7000); }));
 document.addEventListener('visibilitychange', () => document.documentElement.classList.toggle('sembunyi', document.hidden));
 
 /* ---- Navigasi ---- */
@@ -858,9 +859,9 @@ async function halamanPO() {
   try { await Promise.all([po.awal || api('awalPO').then(x => pasang('po', x)), po.daftar || muatDaftar()]); }
   catch (e) { if (page === 'pembelian') $('.card').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   if (page !== 'pembelian') return;
-  $('.card').outerHTML = `${boleh('ajukan') ? '<section class="card utuh noprint" id="pof"></section>' : ''}<section class="card utuh" id="pov"></section><section class="card utuh noprint" id="pod"></section>`;
+  $('.card').outerHTML = `${boleh('ajukan') ? '<section class="card utuh noprint" id="pof"></section>' : ''}<section class="card utuh" id="pov"></section><section class="card utuh noprint" id="pod"></section><section class="card utuh noprint" id="por" hidden></section>`;
   if (boleh('ajukan')) { gFormPO(); ambilUrut(); }
-  gLihatPO(); gDaftarPO();
+  gLihatPO(); gDaftarPO(); gResumePO();
   segarkanDaftar(() => page === 'pembelian' && gDaftarPO());
 }
 /* KODE PAKAI mengikuti rumus sheet PURCHASE: KODE AKUN dari sheet NAMA AKUN dan nomor urut baris berikutnya. */
@@ -1002,6 +1003,17 @@ async function unduhPO(t, daftar) {
   } catch (e) { toast(e.message); }
   t.disabled = false;
 }
+/* Resume pembelian per bulan: satu-satunya tempat biaya dan jasa ikut dihitung. */
+function gResumePO() {
+  const el = $('#por'), R = po.awal && po.awal.resume; if (!el || !R) return;
+  const kini = HARI.slice(0, 7), semua = Object.keys(R.bulan).sort(), m = po.bulan = po.bulan || kini, x = R.bulan[m] || [0, 0, 0, 0], j = R.jasa.filter(y => y.t.slice(0, 7) === m).reverse(), awal = semua[0] || kini, akhir = semua[semua.length - 1] > kini ? semua[semua.length - 1] : kini;
+  el.hidden = false;
+  el.innerHTML = `<div class="baris"><b>Resume Purchase Order</b><div class="atas2"><button class="btn alt kecil" data-g="-1" aria-label="Bulan sebelumnya" ${m <= awal ? 'disabled' : ''}>‹</button><b>${namaBulan(m)}</b><button class="btn alt kecil" data-g="1" aria-label="Bulan berikutnya" ${m >= akhir ? 'disabled' : ''}>›</button><button class="btn kecil" id="prx">Unduh Excel</button></div></div>
+  <div class="kpis rpo">${[['Barang', x[0], x[1]], ['Biaya dan jasa', x[2], x[3]], ['Total', x[0] + x[2], x[1] + x[3]]].map(y => `<div class="kpi"><span>${y[0]}</span><strong>${rp(y[2])}</strong><small>${num(y[1])} item</small></div>`).join('')}</div><div class="detail"></div>`;
+  tabel($('.detail', el), R.judul, j, {nama: 'Biaya dan jasa'});
+  el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { po.bulan = geserBulan(m, +b.dataset.g); gResumePO(); });
+  $('#prx').onclick = () => excel('Resume Purchase Order', [{nama: 'Per bulan', judul: ['BULAN', 'TOTAL BARANG', 'TOTAL BIAYA DAN JASA', 'TOTAL'], baris: semua.map(k => [namaBulan(k), R.bulan[k][1], R.bulan[k][3], R.bulan[k][1] + R.bulan[k][3]])}, {nama: 'Biaya dan jasa', judul: [D ? D.budget.judulKategori : 'KATEGORI', ...R.judul], baris: R.jasa.map(y => [y.k, ...y.s])}]);
+}
 function gDaftarPO() {
   const el = $('#pod'), S = [['SEMUA', 'Semua'], ['MENUNGGU', 'Belum diapprove'], ['DISETUJUI', 'Sudah diapprove'], ['DITOLAK', 'Ditolak']];
   if (!el || !po.daftar) return;
@@ -1045,7 +1057,7 @@ function gApproval() {
     ${p.status === 'MENUNGGU' && boleh('approval') ? `<div class="putus">${ap.tolak ? '<label class="f" style="flex:1">Alasan ditolak<input id="als"></label><button class="btn mrh" id="tlk2">Kirim penolakan</button><button class="btn alt" id="btl">Batal</button>' : '<button class="btn hj" id="stj">Setujui</button><button class="btn alt" id="tlk">Tolak</button>'}</div><p class="err" role="alert"></p>` : ''}`;
     pasPO(); tampilLampiran($('.lam', v), p);
     const putus = async (b, ok, c) => { b.disabled = true; b.textContent = 'Menyimpan…';
-      try { const r = await api('putusPO', p.id, ok, c, p.sidik); pakaiDaftar(r.daftar); ap.lihat = po.isi[r.po.id] = r.po; ap.kabar = r.kabar; ap.tolak = false; if (ok) konfeti(); toast(r.masalah || 'Purchase Order ' + p.nomor + (ok ? ' disetujui' : ' ditolak')); if (ok) { perbarui('dash', 'acuan'); arsip(p.id).catch(e => toast('PO disetujui, tetapi file belum tersimpan di Google Drive: ' + e.message)); } if (page === 'approval') gApproval(); }
+      try { const r = await api('putusPO', p.id, ok, c, p.sidik); pakaiDaftar(r.daftar); ap.lihat = po.isi[r.po.id] = r.po; ap.kabar = r.kabar; ap.tolak = false; if (ok) konfeti(); toast(r.masalah || 'Purchase Order ' + p.nomor + (ok ? ' disetujui' : ' ditolak')); if (ok) { perbarui('dash', 'acuan', 'barang', 'po'); arsip(p.id).catch(e => toast('PO disetujui, tetapi file belum tersimpan di Google Drive: ' + e.message)); } if (page === 'approval') gApproval(); }
       catch (e) { delete po.isi[p.id]; if (page === 'approval') { gApproval(); $('.err', v).textContent = e.message; } } };
     $('#tut').onclick = () => { ap.lihat = null; gApproval(); };
     if ($('#stj')) { $('#stj').onclick = e => putus(e.target, true, ''); $('#tlk').onclick = () => { ap.tolak = true; gApproval(); $('#als').focus(); }; }
@@ -1307,12 +1319,12 @@ function gPilihKeluar(fm, otomatis) {
   if (!l.some(y => y[0] === pk.pilih)) pk.pilih = null;
   if (!sah) { el.innerHTML = ''; return; }
   if (otomatis && !pk.pilih && l.length === 1) isiDariKeluar(fm, l[0]);
-  el.innerHTML = `${x ? `<dl class="rinci">${satuKode(x).slice(0, 4).map(([j, w]) => `<div><dt>${j}</dt><dd>${esc(w)}</dd></div>`).join('')}</dl>` : ''}${l.length ? `<div class="pklr" role="radiogroup" aria-label="Barang keluar">${l.map((y, i) => `<button type="button" role="radio" aria-checked="${pk.pilih === y[0]}" class="${pk.pilih === y[0] ? 'on' : ''}" data-pk="${esc(y[0])}"><i>${i + 1}</i><span><b>${num(y[3])} ${esc(x ? x[4] : '')}</b><small>${y[4] ? 'Keluar ' + tgl(y[4].slice(0, 10)) + ' ' + y[4].slice(11, 16) : 'Baris ' + y[6] + ' di sheet BARANG KELUAR'}</small>${y[5] ? `<small>${esc(y[5])}</small>` : ''}</span></button>`).join('')}</div>` : `<p class="stt">Kode pakai ini belum ada di BARANG KELUAR.${tampilMenu('keluar') ? ' <button type="button" class="btn alt kecil" id="pkb">Input barang keluar</button>' : ''}</p>`}`;
+  el.innerHTML = `${x ? `<dl class="rinci">${satuKode(x).slice(0, 4).map(([j, w]) => `<div><dt>${j}</dt><dd>${esc(w)}</dd></div>`).join('')}</dl>` : ''}${l.length ? `<div class="pklr" role="radiogroup" aria-label="Barang keluar">${l.map((y, i) => `<button type="button" role="radio" aria-checked="${pk.pilih === y[0]}" class="${pk.pilih === y[0] ? 'on' : ''}" data-pk="${esc(y[0])}"><i>${i + 1}</i><span><b>${num(y[3])} ${esc(x ? x[4] : '')}</b><small>${y[4] ? 'Keluar ' + tgl(y[4].slice(0, 10)) + ' ' + y[4].slice(11, 16) : 'Baris ' + y[6] + ' di sheet BARANG KELUAR'}</small>${y[5] ? `<small>${esc(y[5])}</small>` : ''}</span></button>`).join('')}</div>` : !x ? '' : `<p class="stt">Kode pakai ini belum ada di BARANG KELUAR.${tampilMenu('keluar') ? ' <button type="button" class="btn alt kecil" id="pkb">Input barang keluar</button>' : ''}</p>`}`;
   el.querySelectorAll('[data-pk]').forEach(b => b.onclick = () => { isiDariKeluar(fm, l.find(y => y[0] === b.dataset.pk)); gPilihKeluar(fm); });
   if ($('#pkb')) $('#pkb').onclick = () => { if (x) tambahKl(x[0]); buka('keluar'); };
 }
 /* ---- Logika berpikir ASK BLNX tanpa AI: bahasa santai dirapikan, lalu beberapa data digabung menjadi kesimpulan dan saran ---- */
-const GAUL = {brp: 'berapa', brapa: 'berapa', brpa: 'berapa', stock: 'stok', stk: 'stok', stoknya: 'stok', abis: 'habis', abisnya: 'habis', abs: 'habis', gmn: 'gimana', gmna: 'gimana', gimna: 'gimana', bgmn: 'gimana', bagaimana: 'gimana', knp: 'kenapa', knapa: 'kenapa', napa: 'kenapa', mengapa: 'kenapa', yg: 'yang', dgn: 'dengan', dg: 'dengan', utk: 'untuk', tuk: 'untuk', buat: 'untuk', bln: 'bulan', thn: 'tahun', tgl: 'tanggal', hri: 'hari', skrg: 'sekarang', skg: 'sekarang', skrang: 'sekarang', kmrn: 'kemarin', kmrin: 'kemarin', kmren: 'kemarin', kalo: 'kalau', klo: 'kalau', klw: 'kalau', kl: 'kalau', trus: 'terus', trs: 'terus', blm: 'belum', blum: 'belum', belom: 'belum', sdh: 'sudah', udah: 'sudah', udh: 'sudah', dah: 'sudah', ga: 'tidak', gak: 'tidak', ngga: 'tidak', nggak: 'tidak', gk: 'tidak', tdk: 'tidak', enggak: 'tidak', engga: 'tidak', aja: 'saja', aj: 'saja', doang: 'saja', bgt: 'banget', byk: 'banyak', bnyk: 'banyak', dikit: 'sedikit', cek: 'lihat', liat: 'lihat', liatin: 'lihat', kasih: 'tampilkan', kasi: 'tampilkan', tunjukin: 'tampilkan', tampilin: 'tampilkan', cariin: 'cari', donlot: 'unduh', donlod: 'unduh', dwnload: 'unduh', downlod: 'unduh', unduhin: 'unduh', brg: 'barang', barangnya: 'barang', spt: 'sparepart', sparepat: 'sparepart', spare: 'sparepart', part: 'sparepart', hrg: 'harga', hrga: 'harga', harganya: 'harga', duit: 'biaya', ongkos: 'biaya', supplayer: 'supplier', suplaier: 'supplier', suplier: 'supplier', vendor: 'supplier', toko: 'supplier', pemakain: 'pemakaian', pakenya: 'pemakaian', pake: 'pakai', dipake: 'dipakai', kepake: 'dipakai', servis: 'service', serpis: 'service', anggaran: 'budget', bujet: 'budget', budjet: 'budget', opnam: 'opname', opnem: 'opname', telat: 'terlambat', kelewat: 'terlambat', kelewatan: 'terlambat', tolongin: 'tolong', tlg: 'tolong', plis: 'tolong', dimana: 'mana', dmn: 'mana', siapin: 'siapkan', bikinin: 'buat', beliin: 'beli', pesen: 'pesan', msh: 'masih', krn: 'karena', jg: 'juga', tp: 'tapi', sm: 'sama', dr: 'dari', sampe: 'sampai', smpe: 'sampai', nyampe: 'sampai', input: 'input', masukin: 'masukkan', masukan: 'masukkan', uplod: 'upload', aplot: 'upload', unggah: 'upload', upld: 'upload', foto2: 'foto', oil: 'oli', hrs: 'harus', hrus: 'harus', mesti: 'harus', kudu: 'harus', gede: 'besar', gedenya: 'besar', kecilnya: 'kecil', perhatiin: 'perhatikan', diperhatiin: 'perhatikan', diperhatikan: 'perhatikan', bandingin: 'bandingkan', dibandingin: 'bandingkan', urutin: 'urutkan', jgn: 'jangan', bs: 'bisa', bsa: 'bisa', dl: 'dulu', dlu: 'dulu', lg: 'lagi', smua: 'semua', smw: 'semua', gudangnya: 'gudang', nunggu: 'menunggu', nungguin: 'menunggu', dibeliin: 'dibeli', kebeli: 'dibeli', keluarin: 'keluarkan', catet: 'catat', catetin: 'catat', cukupnya: 'cukup', nyisa: 'sisa', kesisa: 'sisa', habisin: 'habis', nov: 'november', okt: 'oktober', des: 'desember', ags: 'agustus', agt: 'agustus', sept: 'september'};
+const GAUL = {brp: 'berapa', brapa: 'berapa', brpa: 'berapa', stock: 'stok', stk: 'stok', stoknya: 'stok', abis: 'habis', abisnya: 'habis', abs: 'habis', gmn: 'gimana', gmna: 'gimana', gimna: 'gimana', bgmn: 'gimana', bagaimana: 'gimana', knp: 'kenapa', knapa: 'kenapa', napa: 'kenapa', mengapa: 'kenapa', yg: 'yang', dgn: 'dengan', dg: 'dengan', utk: 'untuk', tuk: 'untuk', buat: 'untuk', bln: 'bulan', thn: 'tahun', tgl: 'tanggal', hri: 'hari', skrg: 'sekarang', skg: 'sekarang', skrang: 'sekarang', kmrn: 'kemarin', kmrin: 'kemarin', kmren: 'kemarin', kalo: 'kalau', klo: 'kalau', klw: 'kalau', kl: 'kalau', trus: 'terus', trs: 'terus', blm: 'belum', blum: 'belum', belom: 'belum', sdh: 'sudah', udah: 'sudah', udh: 'sudah', dah: 'sudah', ga: 'tidak', gak: 'tidak', ngga: 'tidak', nggak: 'tidak', gk: 'tidak', tdk: 'tidak', enggak: 'tidak', engga: 'tidak', aja: 'saja', aj: 'saja', doang: 'saja', bgt: 'banget', byk: 'banyak', bnyk: 'banyak', dikit: 'sedikit', cek: 'lihat', liat: 'lihat', liatin: 'lihat', kasih: 'tampilkan', kasi: 'tampilkan', tunjukin: 'tampilkan', tampilin: 'tampilkan', cariin: 'cari', donlot: 'unduh', donlod: 'unduh', dwnload: 'unduh', downlod: 'unduh', unduhin: 'unduh', brg: 'barang', barangnya: 'barang', spt: 'sparepart', sparepat: 'sparepart', spare: 'sparepart', part: 'sparepart', hrg: 'harga', hrga: 'harga', harganya: 'harga', duit: 'biaya', ongkos: 'biaya', supplayer: 'supplier', suplaier: 'supplier', suplier: 'supplier', vendor: 'supplier', toko: 'supplier', pemakain: 'pemakaian', pakenya: 'pemakaian', pake: 'pakai', dipake: 'dipakai', kepake: 'dipakai', servis: 'service', serpis: 'service', anggaran: 'budget', bujet: 'budget', budjet: 'budget', opnam: 'opname', opnem: 'opname', telat: 'terlambat', kelewat: 'terlambat', kelewatan: 'terlambat', tolongin: 'tolong', tlg: 'tolong', plis: 'tolong', dimana: 'mana', dmn: 'mana', siapin: 'siapkan', bikinin: 'buat', beliin: 'beli', pesen: 'pesan', msh: 'masih', krn: 'karena', jg: 'juga', tp: 'tapi', sm: 'sama', dr: 'dari', sampe: 'sampai', smpe: 'sampai', nyampe: 'sampai', input: 'input', masukin: 'masukkan', masukan: 'masukkan', uplod: 'upload', aplot: 'upload', unggah: 'upload', upld: 'upload', foto2: 'foto', oil: 'oli', ongkir: 'biaya kirim', hrs: 'harus', hrus: 'harus', mesti: 'harus', kudu: 'harus', gede: 'besar', gedenya: 'besar', kecilnya: 'kecil', perhatiin: 'perhatikan', diperhatiin: 'perhatikan', diperhatikan: 'perhatikan', bandingin: 'bandingkan', dibandingin: 'bandingkan', urutin: 'urutkan', jgn: 'jangan', bs: 'bisa', bsa: 'bisa', dl: 'dulu', dlu: 'dulu', lg: 'lagi', smua: 'semua', smw: 'semua', gudangnya: 'gudang', nunggu: 'menunggu', nungguin: 'menunggu', dibeliin: 'dibeli', kebeli: 'dibeli', keluarin: 'keluarkan', catet: 'catat', catetin: 'catat', cukupnya: 'cukup', nyisa: 'sisa', kesisa: 'sisa', habisin: 'habis', nov: 'november', okt: 'oktober', des: 'desember', ags: 'agustus', agt: 'agustus', sept: 'september'};
 const KATA_KUNCI = ['pemakaian', 'pembelian', 'supplier', 'service', 'budget', 'minimum', 'deadstock', 'kepatuhan', 'terlambat', 'rencana', 'purchase', 'opname', 'termurah', 'termahal', 'terbesar', 'terkecil', 'terbaru', 'terakhir', 'kategori', 'sparepart', 'bandingkan', 'rekomendasi', 'prioritas', 'ringkasan', 'berapa', 'barang', 'keluar', 'januari', 'februari', 'agustus', 'september', 'oktober', 'november', 'desember'];
 /* Jumlah huruf yang berbeda; berhenti bila lewat dari batas. */
 function jarak(a, b, maks) {
@@ -1327,6 +1339,8 @@ const rapiTanya = t => t.toLowerCase().replace(/[?!,;"()]/g, ' ').split(/\s+/).f
 const beliSemua = () => [...D.budget.baris.filter(x => x.t.slice(0, 7) < D.budget.kini), ...(D.budget.beli || [])];      // s: tgl, aset, supplier, nama, part, qty, satuan, harga, total
 const butuh = () => D.budget.baris.filter(x => x.t.slice(0, 7) >= D.budget.kini);      // s: unit, aset, nama, qty, total
 const jadwal = () => [...D.service.service, ...D.service.non];      // s: unit, nopol, jenis, aset, nama, part, tgl
+/* Rencana yang dicatat awal bulan, seluruh kategori: tidak ikut saringan di dashboard. */
+const rencanaUtuh = m => { const o = (D.budget.rencana || {})[m]; return o ? jumlahKan(Object.values(o), x => x[0]) : null; };
 const persen = (a, b) => b ? Math.round((a - b) / b * 100) : 0;
 const naikTurun = n => n > 0 ? `naik ${num(n)}%` : n < 0 ? `turun ${num(-n)}%` : 'sama';
 const namaKe = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' dan ' + l[l.length - 1];
@@ -1354,6 +1368,33 @@ const awalKata = (teks, k) => { for (let i = teks.indexOf(k); i >= 0; i = teks.i
 const cocokNama = (n, kata) => kata.length > 0 && kata.every(k => awalKata(T(n), k));
 function perbaikiKata(kata, nama) { const ada = nama.map(T), kosa = new Set(ada.flatMap(n => n.split(/[^A-Z0-9]+/).filter(w => w.length > 3))); return kata.map(k => ada.some(n => n.includes(k)) ? k : (x => x ? x.toUpperCase() : k)(mirip(k, kosa))); }
 
+/* Rencana budget berdampingan dengan realisasi pembeliannya: ringkas di layar, lengkap di Excel. */
+function rencanaRealisasi(p) {
+  const kini = D.budget.kini, a = p.dari ? p.dari.slice(0, 7) : kini, b = p.sampai ? p.sampai.slice(0, 7) : a, bl = [];
+  for (let m = a; m <= b && m <= kini && bl.length < 24; m = geserBulan(m, 1)) bl.push(m);
+  if (!bl.length) return {teks: `${namaBulan(a)} belum berjalan, jadi realisasinya belum ada. Rencananya bisa saya tampilkan bila Anda tulis "budget ${namaBulan(a)}".`, menu: 'dash'};
+  const kat = {}, k = x => kat[T(x)] = kat[T(x)] || {k: x, r: 0, a: 0}, jw = D.budget.baris.filter(x => bl.includes(x.t.slice(0, 7)) && x.t.slice(0, 7) >= kini), beli = beliSemua().filter(x => bl.includes(x.t.slice(0, 7))), tanpa = [];
+  const per = bl.map(m => { const c = (D.budget.rencana || {})[m]; if (c) Object.keys(c).forEach(x => k(x).r += c[x][0]); else if (m === kini) jw.forEach(x => k(x.k).r += x.n); else tanpa.push(m);
+    const ra = c ? rencanaUtuh(m) : m === kini ? jumlahKan(jw, x => x.n) : null, re = jumlahKan(beli.filter(x => x.t.slice(0, 7) === m), x => x.n); return {m: m, r: ra, a: re}; });
+  /* Perbandingan hanya memakai bulan yang rencananya tercatat, supaya persentasenya benar. */
+  const sah = per.filter(x => x.r !== null).map(x => x.m), hitung = sah.length ? beli.filter(x => sah.includes(x.t.slice(0, 7))) : beli; hitung.forEach(x => k(x.k).a += x.n);
+  const R = jumlahKan(per, x => x.r || 0), A = jumlahKan(hitung, x => x.n), semua = jumlahKan(per, x => x.a), bagi = (x, y) => y ? Math.round(x / y * 1000) / 10 : '', KJ = [D.budget.judulKategori, 'BUDGET RENCANA', 'TOTAL REALISASI', 'TOTAL SELISIH', '%'];
+  const K = Object.values(kat).filter(x => x.r || x.a).sort((x, y) => Math.max(y.r, y.a) - Math.max(x.r, x.a)), bk = K.map(x => sah.length ? [x.k, Math.round(x.r), Math.round(x.a), Math.round(x.r - x.a), bagi(x.a, x.r)] : [x.k, 'Belum tercatat', Math.round(x.a), '', '']), bm = per.map(x => [namaBulan(x.m), x.r === null ? 'Belum tercatat' : Math.round(x.r), Math.round(x.a), x.r === null ? '' : Math.round(x.r - x.a), x.r === null ? '' : bagi(x.a, x.r)]);
+  if (R) bk.unshift(['TOTAL', Math.round(R), Math.round(A), Math.round(R - A), bagi(A, R)]);
+  const masa = bl.length > 1 ? `${namaBulan(bl[0])} sampai ${namaBulan(bl[bl.length - 1])}` : namaBulan(bl[0]), lewat = K.filter(x => x.r && x.a > x.r), luar = K.filter(x => !x.r && x.a), belum = K.filter(x => x.r && !x.a), banyak = bl.length > 1;
+  return {teks: R ? `${tanpa.length ? `Realisasi pembelian ${masa} ${rp(semua)}. ` : ''}Budget ${tanpa.length ? namaKe(sah.map(namaBulan)) : masa}: rencana ${rp(R)}, realisasi ${rp(A)} (${num(bagi(A, R))}%). ${A > R ? 'Lewat ' + rp(A - R) + ' dari rencana.' : 'Masih ada ' + rp(R - A) + '.'}` : `Realisasi pembelian ${masa} ${rp(A)}. Rencana budgetnya belum tercatat.`,
+    poin: [lewat.length ? `Melebihi rencana: ${namaKe(lewat.sort((x, y) => (y.a - y.r) - (x.a - x.r)).slice(0, 3).map(x => `${x.k} (${rp(x.a - x.r)})`))}` : '', R && luar.length ? `Dibeli tanpa ada di rencana: ${namaKe(luar.slice(0, 3).map(x => `${x.k} (${rp(x.a)})`))}` : '', R && belum.length ? `Belum ada pembelian: ${namaKe(belum.slice(0, 3).map(x => `${x.k} (rencana ${rp(x.r)})`))}` : '', banyak && tanpa.length ? `Rencana belum tercatat untuk ${namaKe(tanpa.map(namaBulan))}, jadi bulan itu hanya ada realisasinya` : ''].filter(Boolean),
+    judul: banyak ? ['BULAN', ...KJ.slice(1)] : KJ, baris: banyak ? bm : bk, rapat: 1, nama: 'Rencana dan realisasi ' + masa, menu: 'dash', unduh: p.unduh,
+    lembar: [{nama: 'Per kategori', judul: KJ, baris: bk}, {nama: 'Per bulan', judul: ['BULAN', ...KJ.slice(1)], baris: bm}, {nama: 'Rincian realisasi', judul: [D.budget.judulKategori, ...D.budget.judulBelanja], baris: beli.map(x => [x.k, ...x.s])}, ...(jw.length ? [{nama: 'Jadwal penggantian', judul: [D.budget.judulKategori, ...D.budget.judul], baris: jw.map(x => [x.k, ...x.s])}] : [])]};
+}
+/* Satu pertanyaan untuk beberapa data sekaligus: "pembelian dan pemakaian L-09 bulan ini". */
+function pecahTanya(q, p) {
+  if (p.jenis !== 'data') return null;
+  const l = q.split(/ (?:dan|sama|serta|juga|plus) | & /).map(x => bacaTanya(x)).filter(x => x.data && !x.tebak), ada = new Set(l.map(x => x.data));
+  if (l.length < 2 || ada.size !== l.length || ada.size > 4) return null;
+  const kata = l.map(x => x.kata).find(k => k.length) || [];
+  return l.map(x => ({...x, dari: x.dari || p.dari, sampai: x.sampai || p.sampai, kata: x.kata.length ? x.kata : kata, unduh: false}));
+}
 /* q: pertanyaan yang sudah dirapikan, p: hasil bacaTanya. null: diteruskan ke pencarian data biasa. */
 async function otak(q, p) {
   const ada = re => re.test(q), kata = q.split(' '), dash = tampilMenu('dash');
@@ -1365,7 +1406,7 @@ async function otak(q, p) {
   const D1 = dash && D;
   // ringkasan keadaan
   if (D1 && ada(/\b(ringkas\w*|rangkum\w*|kondisi|keadaan|situasi|overview|ada masalah|masalah apa|apa kabar|ada apa|update|perhatian|perhatikan|penting)\b/) && !p.kata.length && !/^(kmhm|rencana|po|opname|keluar)$/.test(p.data)) {
-    const b = perluBeli(), t = terlambat(), kini = D.budget.kini, a = totalBulan(kini), r = rencanaBln(kini), mg = b.filter(x => x.hari <= 14), poin = [];
+    const b = perluBeli(), t = terlambat(), kini = D.budget.kini, a = totalBulan(kini), r = rencanaUtuh(kini), mg = b.filter(x => x.hari <= 14), poin = [];
     if (t.length) poin.push(`${num(t.length)} jadwal service sudah lewat, terbanyak di ${(o => Object.keys(o).sort((x, y) => o[y] - o[x])[0])(t.reduce((o, x) => (o[x.s[0]] = (o[x.s[0]] || 0) + 1, o), {}))}`);
     if (b.length) poin.push(`${num(b.length)} barang di bawah minimum stok${mg.length ? `, ${num(mg.length)} di antaranya dipakai dalam 14 hari ini` : ''}`);
     poin.push(`Pembelian ${namaBulan(kini)} ${rp(a)}${r ? `, ${num(Math.round(a / r * 100))}% dari rencana ${rp(r)}` : ''}`);
@@ -1381,11 +1422,12 @@ async function otak(q, p) {
     const m = b.filter(x => x.hari <= 45), u = m[0] || b[0];
     return {teks: `Mulai dari ${u.nama}: stoknya kurang ${num(u.kurang)} ${u.sat}${u.b ? `, dan ${u.b.u} ${u.hari < 0 ? 'sudah lewat jadwal ganti sejak' : 'dijadwalkan ganti'} ${tgl(u.b.t)}` : ''}${u.a ? `. Terakhir dibeli dari ${u.a.sup} seharga ${rp(u.a.h)}` : ''}.`, poin: [m.length ? `${num(m.length)} barang dipakai dalam 45 hari, perkiraan biayanya ${rp(jumlahKan(m, x => x.biaya))}` : '', b.length > m.length ? `${num(b.length - m.length)} barang lain kurang dari minimum, tetapi belum ada jadwal ganti yang dekat, jadi bisa menyusul (${rp(jumlahKan(b.filter(x => !m.includes(x)), x => x.biaya))})` : ''].filter(Boolean), ...tabelBeli(b), nama: 'Saran pembelian', menu: tampilMenu('pembelian') ? 'pembelian' : 'dash', unduh: p.unduh};
   }
+  if (D1 && ada(/realisasi|\b(aktual|actual)\b|terealisasi|(budget|anggaran|rencana).*(dipakai|terpakai|kepakai|sisa|habis|tercapai|lewat|melebihi|over|dibanding|pembelian|belanja)|(dipakai|terpakai|sisa|over|melebihi|pembelian|belanja).*(budget|anggaran)/) && !ada(/\b(km|hm)\b|rencana kerja|service|patuh/)) return rencanaRealisasi(p);
   // perbandingan bulan dan sebabnya
   if (D1 && !p.kata.length && ada(/banding|\bvs\b|naik|turun|kenapa|boros|hemat|selisih/) && (ada(/bulan|budget|biaya|pengeluaran|belanja|pembelian|beli|boros|hemat/) || (q.match(new RegExp(BULAN.join('|'), 'gi')) || []).length > 1) && !ada(/stok|harga/)) {
     const kini = D.budget.kini, m = p.dari && p.dari.slice(0, 7) <= kini ? p.dari.slice(0, 7) : kini, dua = [...q.matchAll(new RegExp('\\b(' + BULAN.join('|') + ')\\b', 'gi'))].map(x => { const n = pad(BULAN.findIndex(b => b.toLowerCase() === x[1].toLowerCase()) + 1), t = +kini.slice(0, 4), a = t + '-' + n; return a > kini ? (t - 1) + '-' + n : a; }).sort(), m0 = dua.length > 1 ? dua[dua.length - 1] : /bulan ini.*bulan (lalu|kemarin)|bulan (lalu|kemarin).*bulan ini/.test(q) ? kini : dua[0] || m, l = dua.length > 1 ? dua[0] : geserBulan(m0, -1), kel = x => { const o = {}; beliSemua().filter(y => y.t.slice(0, 7) === x).forEach(y => o[y.k] = (o[y.k] || 0) + y.n); return o; }, a = kel(m0), b = kel(l), ta = totalBulan(m0), tb = totalBulan(l);
     if (!ta && !tb) return null;
-    const d = [...new Set([...Object.keys(a), ...Object.keys(b)])].map(k => [k, b[k] || 0, a[k] || 0, (a[k] || 0) - (b[k] || 0)]).sort((x, y) => Math.abs(y[3]) - Math.abs(x[3])), arah = ta >= tb ? 1 : -1, sebab = d.filter(x => x[3] * arah > 0).slice(0, 3), r = rencanaBln(m0), besar = beliSemua().filter(x => x.t.slice(0, 7) === m0).sort((x, y) => y.n - x.n)[0];
+    const d = [...new Set([...Object.keys(a), ...Object.keys(b)])].map(k => [k, b[k] || 0, a[k] || 0, (a[k] || 0) - (b[k] || 0)]).sort((x, y) => Math.abs(y[3]) - Math.abs(x[3])), arah = ta >= tb ? 1 : -1, sebab = d.filter(x => x[3] * arah > 0).slice(0, 3), r = rencanaUtuh(m0), besar = beliSemua().filter(x => x.t.slice(0, 7) === m0).sort((x, y) => y.n - x.n)[0];
     return {teks: `Pembelian ${namaBulan(m0)} ${rp(ta)}, ${tb ? naikTurun(persen(ta, tb)) + ' dari' : 'sedangkan'} ${namaBulan(l)} ${rp(tb)}.`, poin: [sebab.length ? `${arah > 0 ? 'Kenaikan' : 'Penurunan'} terbesar dari ${namaKe(sebab.map(x => `${x[0]} (${rp(Math.abs(x[3]))})`))}` : '', besar ? `Pembelian paling besar: ${besar.s[3]} dari ${besar.s[2]}, ${rp(besar.n)}` : '', r ? `Dibanding rencana ${rp(r)}, ${ta > r ? 'sudah lewat ' + rp(ta - r) : 'masih ada ' + rp(r - ta)}` : '', m0 === kini ? `${namaBulan(kini)} baru berjalan ${+HARI.slice(8)} hari` : ''].filter(Boolean), judul: ['KATEGORI', namaBulan(l).toUpperCase() + ' (TOTAL)', namaBulan(m0).toUpperCase() + ' (TOTAL)', 'SELISIH TOTAL'], baris: d, nama: 'Perbandingan pembelian', menu: 'dash', unduh: p.unduh};
   }
   // cukup atau tidak
@@ -1432,7 +1474,7 @@ function ringkasData() {
   const o = [], baris = (j, l) => l.length && o.push(j + ':\n' + l.join('\n')), v = x => typeof x === 'string' && x.startsWith('D:') ? x.slice(2, 12) : x;
   if (tampilMenu('dash') && D) {
     const kini = D.budget.kini, t = terlambat();
-    baris('Pembelian per bulan (rupiah)', Array.from({length: 6}, (_, i) => geserBulan(kini, i - 5)).map(m => `${m}: ${Math.round(totalBulan(m))}` + (rencanaBln(m) ? `, rencana ${Math.round(rencanaBln(m))}` : '')));
+    baris('Pembelian per bulan (rupiah)', Array.from({length: 6}, (_, i) => geserBulan(kini, i - 5)).map(m => `${m}: ${Math.round(totalBulan(m))}` + (rencanaUtuh(m) ? `, rencana ${Math.round(rencanaUtuh(m))}` : '')));
     [geserBulan(kini, -1), kini].forEach(m => { const k = {}, s = {}; beliSemua().filter(x => x.t.slice(0, 7) === m).forEach(x => { k[x.k] = (k[x.k] || 0) + x.n; s[x.s[2]] = (s[x.s[2]] || 0) + x.n; }); const u = z => Object.entries(z).sort((a, b) => b[1] - a[1]).slice(0, 10).map(x => `${x[0]} ${Math.round(x[1])}`).join('; '); baris('Pembelian ' + m, [`kategori: ${u(k)}`, `supplier: ${u(s)}`]); });
     baris('Kurang dari minimum stok, urut dari yang paling mendesak (nama | kurang | jadwal ganti terdekat | unit | harga terakhir | supplier terakhir)', perluBeli().slice(0, 40).map(x => [x.nama, x.kurang + ' ' + x.sat, x.b ? x.b.t : '-', x.b ? x.b.u : '-', x.a ? Math.round(x.a.h) : '-', x.a ? x.a.sup : '-'].join(' | ')));
     baris(`Service lewat jadwal: ${t.length} (unit | item | tanggal)`, t.slice(0, 25).map(x => [x.s[0], x.s[4], x.t].join(' | ')));
@@ -1465,18 +1507,19 @@ const DATA = {
   rencana: {nama: 'Rencana kerja', menu: 'harian', v: 'TOTAL KM/HM', ambil: async () => { await ambilKM(); return {judul: ['BULAN', 'NO. UNIT', 'JENIS', 'SATUAN', 'TOTAL DAY', 'TOTAL KM/HM'], b: Object.keys(KM.rencana.isi).sort().flatMap(m => KM.unit.filter(x => KM.rencana.isi[m][T(x.u)]).map(x => { const r = KM.rencana.isi[m][T(x.u)]; return {t: m + '-01', v: +r[1] || 0, s: [namaBulan(m), x.u, x.jenis, x.satuan, r[0], r[1]], g: {unit: x.u, kategori: x.jenis}}; }))}; }},
   keluar: {nama: 'Barang keluar', menu: 'keluar', v: 'QTY', ambil: async () => { await muatBarang(); return {judul: JKL, b: barisKeluar().map(x => ({t: x.t.slice(0, 10), v: x.qty, s: [x.t ? 'D:' + x.t.slice(0, 10) : '-', ...x.s.slice(1)], g: {item: x.s[1], status: x.sisa ? 'BELUM DIPAKAI' : 'SUDAH DIPAKAI'}}))}; }},
   opname: {nama: 'Hasil stock opname', menu: 'opname', v: 'SELISIH', diam: 1, ambil: async () => { await muatBarang(); return {judul: JOP, b: hasilOp().map(x => ({t: x.t.slice(0, 10), v: x.n, s: x.s, g: {item: x.s[1]}}))}; }},
+  biaya: {nama: 'Biaya dan jasa', menu: 'pembelian', uang: 1, v: 'TOTAL', ambil: async () => { if (!po.awal) pasang('po', await api('awalPO')); const R = po.awal.resume || {judul: [], jasa: []}; return {judul: R.judul, b: R.jasa.map(x => ({t: x.t, v: x.n, s: x.s, g: {supplier: x.s[2], item: x.s[3], kategori: x.k}}))}; }},
   po: {nama: 'Purchase Order', menu: 'pembelian', uang: 1, v: 'GRAND TOTAL', ambil: async () => { if (!po.daftar) await muatDaftar(); return {judul: JPO, b: barisPO(po.daftar).map((s, i) => ({t: s[1].slice(2), v: s[3], s: s, g: {supplier: s[2], status: s[6]}}))}; }},
   pemakaian: {nama: 'Pemakaian sparepart', menu: 'pemakaian', ambil: async p => { const r = await api('cariPemakaian', {kata: p.kata, dari: p.dari, sampai: p.sampai}); return {judul: r.judul, asing: r.asing, jumlah: r.jumlah, b: r.baris.map(x => ({t: x.t, s: x.s, g: {unit: x.s[1], item: x.s[5], kategori: x.s[8]}}))}; }}
 };
-const BOLEH_AS = {stok: ['stok', 'harga'], kmhm: ['harian', 'dash'], rencana: ['harian', 'dash'], keluar: ['keluar'], opname: ['opname'], po: ['pembelian', 'approval'], pemakaian: ['pemakaian', 'dash']};
+const BOLEH_AS = {stok: ['stok', 'harga'], kmhm: ['harian', 'dash'], rencana: ['harian', 'dash'], keluar: ['keluar'], opname: ['opname'], biaya: ['pembelian', 'approval'], po: ['pembelian', 'approval'], pemakaian: ['pemakaian', 'dash']};
 const bolehAs = k => (BOLEH_AS[k] || ['dash']).some(tampilMenu);
 async function ambilKM() { if (!KM) pasang('harian', await api('getHarian', false)); }
 const jadwalAs = b => ({judul: D.service.judul, b: b.map(x => ({t: x.t, s: x.s, g: {unit: x.s[0], item: x.s[4]}}))});
 const teksBaris = b => T(b.s.map(v => String(v).startsWith('D:') ? '' : v).join(' ') + ' ' + (b.g.kategori || ''));
 /* Pembaca pertanyaan tanpa AI: cukup dari kata kuncinya. */
-const NAMA_DATA = [['opname', /opname|stok fisik/], ['keluar', /barang keluar|barang yang keluar/], ['pemakaian', /pemakaian|pemasangan|dipasang|terpasang|riwayat ganti|pernah ganti|\bdipakai\b/], ['kmhm', /km\/?hm|\bkm\b|\bhm\b|kilometer|jam kerja/], ['rencana', /rencana kerja/], ['po', /purchase order|\bpo\b/], ['kepatuhan', /kepatuhan|patuh/], ['nonservice', /non ?-?service/], ['service', /service|servis/],
+const NAMA_DATA = [['biaya', /\bjasa\b|ongkir|biaya (kirim|bubut|las|tambal|transfer|bongkar|poles)|(tambal ban|bubut)/], ['opname', /opname|stok fisik/], ['keluar', /barang keluar|barang yang keluar/], ['pemakaian', /pemakaian|pemasangan|dipasang|terpasang|riwayat ganti|pernah ganti|\bdipakai\b/], ['kmhm', /km\/?hm|\bkm\b|\bhm\b|kilometer|jam kerja/], ['rencana', /rencana kerja/], ['po', /purchase order|\bpo\b/], ['kepatuhan', /kepatuhan|patuh/], ['nonservice', /non ?-?service/], ['service', /service|servis/],
   ['deadstock', /dead ?stoc?k|barang mati/], ['minimum', /minimum|kurang|perlu dibeli|menipis|hampir habis/], ['budget', /budget|anggaran|jadwal penggantian/], ['pembelian', /beli|belanja|pengeluaran|supplier|suplier|harga|mahal|murah/], ['stok', /stoc?k|sisa/]];
-const KATA_UMUM = new Set('saya aku mau ingin cari carikan mencari tampilkan lihat lihatkan tolong minta buat buatkan unduh unduhkan download file excel data daftar semua yang di ke dari sampai dan atau dengan untuk pada ada apa apakah berapa mana siapa kapan total jumlah nilai rekap laporan ini itu bulan tahun hari minggu lalu depan kemarin terakhir terbaru terlama terbesar terkecil terbanyak termahal termurah tertinggi terendah paling banyak besar kecil mahal murah teratas top per setiap tiap menurut berdasarkan item barang sparepart unit kategori supplier suplier status stok stock sisa pembelian beli dibeli belanja pengeluaran harga pemakaian pemasangan dipasang terpasang dipakai riwayat pernah ganti penggantian jadwal service servis non nonservice budget anggaran rencana kerja kepatuhan patuh deadstock dead minimum minus kurang perlu menipis hampir habis purchase order po km hm km/hm kilometer jam sudah belum lewat terlambat batas bantu web nya dong ya tersedia masih saja actual aktual realisasi hasil opname fisik selisih keluar gimana kenapa sebab penyebab bandingkan dibandingkan perbandingan banding vs naik turun cukup aman harus wajib mesti sebaiknya bagusnya butuh pesan prioritas rekomendasi saran mendesak urgent kondisi keadaan situasi ringkasan ringkas rangkum penting perhatian tidak juga sama lagi coba kasih sekarang kalau terus banget tapi karena bisa sih kok nih tuh deh lah kan biaya boros hemat tinggal bertahan pakai banyaknya perkiraan kira kira-kira hai halo kak pak bu bang mas mbak min admin punya kita kami kamu anda dulu nanti besok siap siapkan info informasi tentang soal mengenai cocok sesuai paling tolongnya mohon jadi supaya biar gudang tersisa murah menunggu disetujui perhatikan yaitu misal misalnya jangan input catat simpan masukkan upload gede kosong oke ok'.split(' '));
+const KATA_UMUM = new Set('saya aku mau ingin cari carikan mencari tampilkan lihat lihatkan tolong minta buat buatkan unduh unduhkan download file excel data daftar semua yang di ke dari sampai dan atau dengan untuk pada ada apa apakah berapa mana siapa kapan total jumlah nilai rekap laporan ini itu bulan tahun hari minggu lalu depan kemarin terakhir terbaru terlama terbesar terkecil terbanyak termahal termurah tertinggi terendah paling banyak besar kecil mahal murah teratas top per setiap tiap menurut berdasarkan item barang sparepart unit kategori supplier suplier status stok stock sisa pembelian beli dibeli belanja pengeluaran harga pemakaian pemasangan dipasang terpasang dipakai riwayat pernah ganti penggantian jadwal service servis non nonservice budget anggaran rencana kerja kepatuhan patuh deadstock dead minimum minus kurang perlu menipis hampir habis purchase order po km hm km/hm kilometer jam sudah belum lewat terlambat batas bantu web nya dong ya tersedia masih saja actual aktual realisasi hasil opname fisik selisih keluar gimana kenapa sebab penyebab bandingkan dibandingkan perbandingan banding vs naik turun cukup aman harus wajib mesti sebaiknya bagusnya butuh pesan prioritas rekomendasi saran mendesak urgent kondisi keadaan situasi ringkasan ringkas rangkum penting perhatian tidak juga sama lagi coba kasih sekarang kalau terus banget tapi karena bisa sih kok nih tuh deh lah kan biaya boros hemat tinggal bertahan pakai banyaknya perkiraan kira kira-kira hai halo kak pak bu bang mas mbak min admin punya kita kami kamu anda dulu nanti besok siap siapkan info informasi tentang soal mengenai cocok sesuai paling tolongnya mohon jadi supaya biar gudang tersisa murah jasa menunggu disetujui perhatikan yaitu misal misalnya jangan input catat simpan masukkan upload gede kosong oke ok'.split(' '));
 function bacaTanya(t) {
   const q = ' ' + t.toLowerCase().replace(/[?!,;"]/g, ' ').replace(/\s+/g, ' ') + ' ', p = {jenis: 'data', data: '', kata: [], dari: null, sampai: null, kelompok: 'tidak', urut: 'tidak', batas: null, angka: 'semua', unduh: /unduh|download|excel|\bfile\b/.test(q), menu: 'tidak', pesan: ''}, m0 = HARI.slice(0, 7);
   let sisa = q;
@@ -1540,13 +1583,15 @@ async function jalankan(p, ai) {
 }
 const CONTOH = [['budget', 'Ada yang perlu diperhatikan hari ini?'], ['minimum', 'Barang apa yang harus dibeli dulu?'], ['pembelian', 'Kenapa pembelian bulan ini beda dari bulan lalu?'], ['stok', 'Stok filter oli masih cukup?'], ['service', 'Unit yang terlambat service'], ['budget', 'Unduh budget bulan depan'], ['po', 'Purchase Order bulan ini'], ['pemakaian', 'Riwayat pemakaian bulan ini per unit']];
 const contohAs = () => `<div class="cth">${CONTOH.filter(x => bolehAs(x[0])).slice(0, 5).map(x => `<button type="button" data-cth>${x[1]}</button>`).join('')}</div>`;
+const tabelAs = x => { const n = x.baris ? Math.min(10, x.baris.length) : 0; return n ? `<div class="tw ${x.rapat ? 'rpt' : ''}"><table><thead><tr>${x.judul.map((j, i) => `<th class="${x.rapat && i ? 'n' : ''}">${esc(j)}</th>`).join('')}</tr></thead><tbody>${x.baris.slice(0, n).map(b => `<tr>${b.map((v, k) => `<td class="${typeof v === 'number' ? 'n' : ''}">${tampil(v, x.judul[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${x.baris.length > n ? `<small style="display:block;margin-top:6px">${n} dari ${num(x.baris.length)} baris</small>` : ''}` : ''; };
 function gelembung(x, i) {
   if (x.saya) return `<div class="sy">${esc(x.saya).replace(/\n/g, '<br>')}</div>`;
   if (x.tunggu) return `<div role="status" class="tng">${esc(x.teks || 'Sebentar, saya cek dulu…')}</div>`;
+  if (x.bagian) return `<div>${esc(x.teks)}${x.bagian.map(y => `<h5>${esc(y.teks)}</h5>${tabelAs(y)}`).join('')}<div class="akt"><button type="button" class="btn kecil" data-ux="${i}">Unduh Excel</button></div></div>`;
   const n = x.baris ? Math.min(10, x.baris.length) : 0;
-  return `<div>${esc(x.teks).replace(/\n/g, '<br>')}${(x.poin || []).length ? `<ul>${x.poin.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}${x.akhir ? `<p>${esc(x.akhir)}</p>` : ''}${x.tujuan ? `<div class="cth">${x.tujuan.map(t => `<button type="button" data-tj="${t}">${TUJUAN[t][0]}</button>`).join('')}</div>` : ''}${n ? `<div class="tw"><table><thead><tr>${x.judul.map(j => `<th>${esc(j)}</th>`).join('')}</tr></thead><tbody>${x.baris.slice(0, n).map(b => `<tr>${b.map((v, k) => `<td class="${typeof v === 'number' ? 'n' : ''}">${tampil(v, x.judul[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${x.baris.length > n ? `<small style="display:block;margin-top:6px">${n} dari ${num(x.baris.length)} baris</small>` : ''}` : ''}${n || (x.menu && tampilMenu(x.menu)) ? `<div class="akt">${x.batal ? `<button type="button" class="btn alt kecil" data-bk="${i}">Batalkan</button>` : ''}${n ? `<button type="button" class="btn kecil" data-ux="${i}">Unduh Excel</button>` : ''}${x.menu && tampilMenu(x.menu) ? `<button type="button" class="btn alt kecil" data-mn="${x.menu}">Buka ${esc(MENU.find(m => m[0] === x.menu)[1])}</button>` : ''}</div>` : ''}${x.contoh ? contohAs() : ''}</div>`;
+  return `<div>${esc(x.teks).replace(/\n/g, '<br>')}${(x.poin || []).length ? `<ul>${x.poin.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}${x.akhir ? `<p>${esc(x.akhir)}</p>` : ''}${x.tujuan ? `<div class="cth">${x.tujuan.map(t => `<button type="button" data-tj="${t}">${TUJUAN[t][0]}</button>`).join('')}</div>` : ''}${tabelAs(x)}${n || (x.menu && tampilMenu(x.menu)) ? `<div class="akt">${x.batal ? `<button type="button" class="btn alt kecil" data-bk="${i}">Batalkan</button>` : ''}${n ? `<button type="button" class="btn kecil" data-ux="${i}">Unduh Excel</button>` : ''}${x.menu && tampilMenu(x.menu) ? `<button type="button" class="btn alt kecil" data-mn="${x.menu}">Buka ${esc(MENU.find(m => m[0] === x.menu)[1])}</button>` : ''}</div>` : ''}${x.contoh ? contohAs() : ''}</div>`;
 }
-const unduhAs = x => excel(x.nama, [{nama: x.nama.slice(0, 31), judul: x.judul, baris: x.baris}]);
+const unduhAs = x => excel(x.nama, x.lembar || [{nama: x.nama.slice(0, 31), judul: x.judul, baris: x.baris}]);
 function gAsisten() {
   const w = $('#ass .asi'); if (!w) return;
   w.innerHTML = `<div>Halo, saya ASK BLNX. Tanya apa saja soal data di web ini, atau kirim foto barcode dan tulis mau diproses ke mana.${contohAs()}</div>` + as.isi.map(gelembung).join('');
@@ -1625,13 +1670,13 @@ async function tanya(t) {
     if (!h && saya.ai) { try { const p = await api('tanyaAI', t, as.lalu, ringkasData());      // bila AI tidak bisa dipakai, logika di web menggantikan
       if (p && p.jenis === 'jawab' && p.pesan) h = {teks: p.pesan, menu: p.menu};
       else if (p) { h = await jalankan(p, 1); if (h.baris && h.baris.length) { const j = await api('jelaskanAI', t, hasilTeks(h)).catch(() => null); if (j) h.teks = j; } } } catch (e) { if (/Batas/.test(e.message)) toast(e.message); } }
-    if (!h) { const p = sambung(q, bacaTanya(q)); h = await otak(q, bacaTanya(q)) || await jalankan(p); if (p.jenis === 'data' && p.data) as.p = p; }
+    if (!h) { const p = sambung(q, bacaTanya(q)); h = await otak(q, bacaTanya(q)); const bagian = h ? null : pecahTanya(q, p); if (bagian) { const l = []; for (const y of bagian) l.push(await jalankan(y)); const isi = l.filter(y => y.baris); if (isi.length > 1) { h = {teks: 'Ini datanya:', bagian: l, nama: isi.map(y => y.nama).join(' dan ').slice(0, 90), lembar: isi.map(y => ({nama: y.nama.slice(0, 31), judul: y.judul, baris: y.baris})), unduh: p.unduh}; } else if (isi.length) { h = isi[0]; h.teks = l.map(y => y.teks).join(' '); } } h = h || await jalankan(p); if (p.jenis === 'data' && p.data) as.p = p; }
     as.lalu = [as.lalu || '', 'Pengguna: ' + t, 'ASK BLNX: ' + [h.teks, ...(h.poin || [])].join(' ').slice(0, 500)].join('\n').slice(-2400);
   } catch (e) { h = {teks: e.message || 'Data tidak bisa diambil.'}; }
   if (saya !== siapa || usaha !== pt) return;
   as.sibuk = false;
   as.isi[as.isi.indexOf(x)] = h; if (as.isi.length > 24) as.isi.splice(0, 2);
-  gAsisten(); if (h.unduh && h.baris) unduhAs(h);
+  gAsisten(); if (h.unduh && (h.baris || h.lembar)) unduhAs(h);
 }
 /* Pertanyaan lanjutan ("kalau bulan lalu?", "yang F-01 saja", "unduh") memakai pertanyaan sebelumnya. */
 function sambung(q, p) {
@@ -1664,7 +1709,7 @@ function bukaAsisten() {
 /* Robot menawarkan bantuan sesekali, dan berhenti sendiri bila layar sedang dipakai mengetik. */
 const TAWARAN = ['Ada yang bisa saya bantu?', 'Mau cek stok?', 'Kirim foto barcode ke sini', 'Barang apa yang harus dibeli?'];
 $('#tny').onclick = bukaAsisten;
-(() => { let i = 0; const g = $('#tny .rb-s'), tawar = () => { if (!saya || document.hidden || $('#ass') || document.documentElement.classList.contains('ngetik')) return; g.textContent = TAWARAN[i++ % TAWARAN.length]; g.classList.add('on'); setTimeout(() => g.classList.remove('on'), 5000); }; setTimeout(tawar, 4000); setInterval(tawar, 28000); })();
+(() => { let i = 0; const g = $('#tny .rb-s'), tawar = () => { if (!saya || document.hidden || $('#ass') || document.documentElement.classList.contains('ngetik')) return; g.textContent = TAWARAN[i++ % TAWARAN.length]; g.classList.add('on'); $('#tny').classList.add('gerak'); setTimeout(() => { g.classList.remove('on'); $('#tny').classList.remove('gerak'); }, 5000); }; setTimeout(tawar, 4000); setInterval(tawar, 28000); })();
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ass')) tutupAsisten(); });
 
 
@@ -1803,10 +1848,10 @@ const siapkan = async () => {
 function cekLaju(ulang) {
   if (tenang || document.hidden) return;
   let n = 0; const m = performance.now();
-  const j = t => { n++; if (t - m < 1500) return requestAnimationFrame(j); if (n / (t - m) * 1000 < 38) { if (ulang) document.documentElement.classList.add('ringan'); else setTimeout(() => cekLaju(true), 1500); } };
+  const j = t => { n++; if (t - m < 1500) return requestAnimationFrame(j); if (n / (t - m) * 1000 < 45) { if (ulang) document.documentElement.classList.add('ringan'); else setTimeout(() => cekLaju(true), 1500); } };
   requestAnimationFrame(j);
 }
-setTimeout(cekLaju, 6000);
+setTimeout(cekLaju, 4000); setTimeout(cekLaju, 45000);
 document.addEventListener('focusin', e => document.documentElement.classList.toggle('ngetik', e.target.matches('input,textarea,select')));
 document.addEventListener('focusout', () => document.documentElement.classList.remove('ngetik'));
 let lamaDiam = 0; try { lamaDiam = +localStorage.getItem('scm_aktif') || 0; } catch (e) {}
