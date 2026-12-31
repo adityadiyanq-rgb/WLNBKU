@@ -9,6 +9,7 @@ let usaha = 'wln';
 const $ = (q, p) => (p || document).querySelector(q);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 /* Web di GitHub memanggil server lewat alamat di config.js. Tanpa cookie, jadi tidak pernah meminta akun Google. */
+if ('SCM_SERVER' in window) ['https://script.google.com', 'https://script.googleusercontent.com'].forEach(h => { const l = document.createElement('link'); l.rel = 'preconnect'; l.href = h; l.crossOrigin = 'anonymous'; document.head.append(l); });      // sambungan disiapkan sebelum login
 const SERVER = window.SCM_SERVER || '', DI_GITHUB = 'SCM_SERVER' in window;
 async function kirimServer(fn, a) {
   let r;
@@ -72,7 +73,7 @@ const st = {bm: 'rentang', bk: 6, dp: 3, dasar: 'max', rb: null, katAll: false, 
 /* Data tiap menu disimpan di perangkat, jadi menu langsung terbuka lalu diperbarui di belakang layar. */
 const V = {}, KUNCI = ['dash', 'pemakaian', 'beli', 'po', 'harian', 'acuan', 'barang', 'daftar'];
 const isiMenu = {
-  dash: d => D = d, pemakaian: d => FORM.pemakaian = d, beli: d => FORM.beli = d, po: d => { po.awal = d; if (d) { PT = d.pt || {}; if (d.logo) LOGO.wln = d.logo; } }, harian: d => { KM = d; KM = denganAN(d, 'harian'); }, acuan: d => A = d, barang: d => { B = d; B = denganAN(d, 'barang'); if (d) setTimeout(lepasScan); }, daftar: d => { po.daftar = d; gambarNav(); }
+  dash: d => D = d, pemakaian: d => FORM.pemakaian = d, beli: d => FORM.beli = d, po: d => { po.awal = d; if (d) { PT = d.pt || {}; if (d.logo) LOGO.wln = d.logo; } }, harian: d => { KM = d; KM = denganAN(d, 'harian'); }, acuan: d => A = d, barang: d => { B = d; B = denganAN(d, 'barang'); if (d) setTimeout(lepasScan); }, daftar: d => { po.daftar = d; gambarNav(); if (d) siapkanPO(); }
 };
 const kunciLokal = k => 'scm10_' + usaha + '_' + k;
 function pasang(k, d, v) { if (!saya) return; isiMenu[k](d); V[k] = v || ''; try { localStorage.setItem(kunciLokal(k), JSON.stringify({v: V[k], d: d})); } catch (e) {} }
@@ -100,7 +101,7 @@ function hakBaru(h) {
 /* Terima kiriman server: hanya berisi data yang berubah. */
 function terima(r) {
   if (!saya) return;
-  terima.sudah = true; if (r.saya) { ['gudang', 'scan', 'tuju'].forEach(k => { if (r.saya[k] !== undefined && saya[k] !== r.saya[k]) { saya[k] = r.saya[k]; simpanMasuk(); catatAkunScan(); } }); saya.ai = r.saya.ai; if (r.saya.jabatan !== undefined && r.saya.jabatan !== saya.jabatan) { saya.jabatan = r.saya.jabatan; simpanMasuk(); if ($('#jbt')) $('#jbt').textContent = saya.jabatan; } } hakBaru(r.saya);
+  terima.sudah = true; if (r.saya) { ['gudang', 'scan', 'tuju', 'laju'].forEach(k => { if (r.saya[k] !== undefined && saya[k] !== r.saya[k]) { saya[k] = r.saya[k]; simpanMasuk(); catatAkunScan(); } }); gLaju(); saya.ai = r.saya.ai; if (r.saya.jabatan !== undefined && r.saya.jabatan !== saya.jabatan) { saya.jabatan = r.saya.jabatan; simpanMasuk(); if ($('#jbt')) $('#jbt').textContent = saya.jabatan; } } hakBaru(r.saya);
   Object.keys(r.data).forEach(k => pasang(k, r.data[k], r.versi[k]));
   (r.lihat || []).forEach(x => po.isi[x.id] = x);
   if (r.data.dash && page === 'dash') gambar(); else if (r.data.harian && page === 'dash' && D) gRen();
@@ -262,7 +263,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') tutupPT(); }
 function buka(id) {
   if (id !== 'akun') ak.pin = null;
   page = id; document.body.className = 'p-' + id; st.pop = null; $('#tip').style.display = 'none';
-  document.querySelectorAll('nav [data-id]').forEach(b => { b.classList.toggle('on', b.dataset.id === id); });
+  document.querySelectorAll('nav [data-id]').forEach(b => { b.classList.toggle('on', b.dataset.id === id); }); gLaju();
   if (id === 'dash') dash(); else if (id === 'harian') harian(); else if (id === 'keluar') halamanKeluar(); else if (id === 'opname') halamanOpname(); else if (id === 'pembelian') halamanPO(); else if (id === 'approval') halamanApproval(); else if (id === 'akun') halamanAkun(); else if (id === 'pemakaian' || id === 'beli') formulir(id); else hitung(id);
 }
 document.addEventListener('click', e => { if (st.pop && !e.target.closest('.pop')) tutupPop(); });
@@ -284,8 +285,12 @@ function tabel(el, jud, baris, opsi) {
 }
 
 /* ---- Dashboard ---- */
+/* Data yang sudah ikut terkirim bersama jawaban login. */
+let AWAL = null;
+const ptLalu = () => { try { return localStorage.getItem('scm_pt') || ''; } catch (e) { return ''; } };
 async function muat(paksa) {
-  try { terima(await (paksa ? api('segarkan', ['dash', 'acuan'], V) : api('semua', V))); if (!saya) return; segar = true;
+  const awal = AWAL; AWAL = null;
+  try { terima(!paksa && awal && awal.u === usaha ? awal.d : await (paksa ? api('segarkan', ['dash', 'acuan'], V) : api('semua', V))); if (!saya) return; segar = true;
     if (!paksa && tampilMenu('dash') && !masihBaru(D)) terima(await api('segarkan', ['dash', 'acuan'], V, true)); }
   catch (e) { segar = false; if (page === 'dash' && !D) $('#main').innerHTML = `<section class="card utuh"><p class="err">${esc(e.message)}</p><button class="btn" id="cbl">Coba lagi</button></section>`, $('#cbl').onclick = () => buka('dash'); else toast(e.message); }
 }
@@ -809,7 +814,7 @@ const itemBaru = () => ({U: '', V: '', X: '', Y: '', Z: '', AA: '', AB: '', AF: 
 const poBaru = () => ({nomor: '', ref: '', dept: '', pic: '', aset: '', suplier: '', alamat: '', tlp: '', fax: '', hp: '', kirim: '', bayar: '', item: [itemBaru()], lampiran: {stok: [], harga: []}});
 const MAKS_HAL = {stok: 5, harga: 15};
 const LAMPIRAN = {stok: 'LAMPIRAN STOK', harga: 'LAMPIRAN PERBANDINGAN HARGA'};
-const po = {cari: '', lamp: {}, isi: {}, awal: null, daftar: null, f: poBaru(), lihat: null, kabar: null, saring: 'SEMUA'};
+const po = {cari: '', lamp: {}, jalan: {}, isi: {}, awal: null, daftar: null, f: poBaru(), lihat: null, kabar: null, saring: 'SEMUA'};
 const OTO = ['alamat', 'tlp', 'fax', 'hp'];
 const KEPALA = [['nomor', 'Nomor PO'], ['ref', 'Ref No. PR'], ['dept', 'Department'], ['pic', 'PIC Department'], ['aset', 'ASET'], ['suplier', 'Nama Supplier'], ['alamat', 'Alamat Supplier', 1], ['tlp', 'Tlp'], ['fax', 'Fax'], ['hp', 'No. Hp'], ['kirim', 'Alamat Kirim', 1], ['bayar', 'Tipe Pembayaran']];
 const bulat2 = n => Math.round((n + 1e-9) * 100) / 100;
@@ -847,8 +852,20 @@ async function muatDaftar() { pakaiDaftar(await api('daftarPO')); }
 async function ambilPO(id) {
   const r = po.daftar.find(x => x.id === id), a = po.isi[id];
   if (a && r && a.status === r.status && (a.file || '') === (r.file || '')) return a;
-  return po.isi[id] = await api('lihatPO', id);
+  if (!po.jalan[id]) po.jalan[id] = (s => api('lihatPO', id).then(x => { if (saya === s) po.isi[id] = x; return x; }))(saya).finally(() => delete po.jalan[id]);
+  return po.jalan[id];
 }
+/* PO yang menunggu dan yang terbaru diambil lebih dulu di belakang layar, jadi langsung terbuka saat diklik. */
+function siapkanPO() {
+  clearTimeout(siapkanPO.t); siapkanPO.t = setTimeout(async () => {
+    if (!saya || !po.daftar || document.hidden || !tampilMenu('pembelian') && !tampilMenu('approval')) return;
+    const siapa = saya, perlu = [...po.daftar.filter(x => x.status === 'MENUNGGU'), ...po.daftar.filter(x => x.status !== 'MENUNGGU')].filter(x => { const a = po.isi[x.id]; return !a || a.status !== x.status || (a.file || '') !== (x.file || ''); }).slice(0, 12).map(x => x.id);
+    try { if (perlu.length) { const r = await api('lihatBanyakPO', perlu); if (saya !== siapa) return; Object.keys(r).forEach(id => po.isi[id] = r[id]); }
+      if (tampilMenu('approval')) for (const x of po.daftar.filter(x => x.status === 'MENUNGGU').slice(0, 3)) { if (saya !== siapa) return; await ambilLampiran(x.id); } } catch (e) {}
+  }, 1200);
+}
+/* Begitu tombolnya disentuh atau dilewati kursor, isinya mulai diambil. */
+['pointerover', 'touchstart'].forEach(n => document.addEventListener(n, e => { const b = e.target.closest && e.target.closest('[data-po]'); if (!b || b.disabled || !po.daftar) return; const id = b.dataset.po; if (!po.daftar.some(x => x.id === id)) return; ambilPO(id).then(p => { if (p.lampiran && p.lampiran.stok + p.lampiran.harga) ambilLampiran(id).catch(() => {}); }, () => {}); }, {passive: true}));
 /* Daftar dari perangkat ditampilkan dulu; layar hanya digambar ulang bila isinya berubah. */
 function segarkanDaftar(gambarUlang) { const lama = JSON.stringify(po.daftar); muatDaftar().then(() => JSON.stringify(po.daftar) !== lama && gambarUlang(), () => {}); }
 /* File PDF disimpan di belakang layar supaya tombol Setujui tidak menunggu. */
@@ -977,7 +994,7 @@ function gLampiran() {
     try { const h = []; for (const f of i.files) h.push(...await bacaLampiran(f)); const semua = (Array.isArray(L[j]) ? L[j] : []).concat(h); if (semua.length > MAKS_HAL[j]) throw new Error('Maksimal ' + MAKS_HAL[j] + ' halaman'); L[j] = semua; selesai(); }
     catch (e) { gLampiran(); err.textContent = LAMPIRAN[j] + ': ' + e.message; } });
 }
-async function ambilLampiran(id) { return po.lamp[id] = po.lamp[id] || await api('lampiranPO', id); }
+async function ambilLampiran(id) { if (po.lamp[id]) return po.lamp[id]; const k = 'l' + id; if (!po.jalan[k]) po.jalan[k] = (s => api('lampiranPO', id).then(x => { if (saya === s) po.lamp[id] = x; return x; }))(saya).finally(() => delete po.jalan[k]); return po.jalan[k]; }
 /* Halaman lampiran di bawah PO. p: PO tersimpan; null: yang sedang diisi. */
 async function tampilLampiran(el, p) {
   if (!el) return;
@@ -1012,7 +1029,7 @@ const barisPO = b => b.map(x => [x.nomor, 'D:' + String(x.tgl).slice(0, 10), x.s
 async function unduhPO(t, daftar) {
   t.disabled = true;
   try {
-    const b = daftar(), rinci = await api('rincianPO'), ada = new Set(b.map(x => T(x.nomor))), kel = (j, f) => { const o = {}; b.forEach(x => { const k = o[f(x)] = o[f(x)] || [0, 0]; k[0]++; k[1] += x.total; }); return {nama: 'Per ' + j.toLowerCase(), judul: [j, 'JUMLAH PO', 'GRAND TOTAL'], baris: [...Object.keys(o).sort((a, z) => o[z][1] - o[a][1]).map(k => [k, ...o[k]]), ['TOTAL', b.length, b.reduce((a, x) => a + x.total, 0)]]}; };
+    const b = daftar(), rinci = po.rinci && po.rinci.d === po.daftar ? po.rinci.r : await (d => api('rincianPO').then(r => (po.rinci = {d: d, r: r}, r)))(po.daftar), ada = new Set(b.map(x => T(x.nomor))), kel = (j, f) => { const o = {}; b.forEach(x => { const k = o[f(x)] = o[f(x)] || [0, 0]; k[0]++; k[1] += x.total; }); return {nama: 'Per ' + j.toLowerCase(), judul: [j, 'JUMLAH PO', 'GRAND TOTAL'], baris: [...Object.keys(o).sort((a, z) => o[z][1] - o[a][1]).map(k => [k, ...o[k]]), ['TOTAL', b.length, b.reduce((a, x) => a + x.total, 0)]]}; };
     excel('Purchase Order', [kel('STATUS', x => x.status), kel('SUPPLIER', x => x.suplier), {nama: 'Daftar PO', judul: JPO, baris: barisPO(b)}, {nama: 'Rincian item', judul: rinci.judul, baris: rinci.baris.filter(x => ada.has(T(x[0])))}]);
   } catch (e) { toast(e.message); }
   t.disabled = false;
@@ -1039,7 +1056,7 @@ function gDaftarPO() {
     try { await arsip(x.dataset.arsip); toast('File tersimpan di Google Drive'); } catch (e) { toast(e.message); x.disabled = false; x.textContent = 'Simpan ke Drive'; } });
   el.querySelectorAll('[data-s]').forEach(x => x.onclick = () => { po.saring = x.dataset.s; gDaftarPO(); });
   el.querySelectorAll('[data-po]').forEach(x => x.onclick = async () => { x.disabled = true; x.textContent = 'Memuat…';
-    try { po.lihat = await ambilPO(x.dataset.po); po.kabar = null; if (page === 'pembelian') { gLihatPO(); $('#pov').scrollIntoView({behavior: tenang ? 'auto' : 'smooth'}); } } catch (e) { toast(e.message); }
+    try { po.lihat = await ambilPO(x.dataset.po); po.kabar = null; if (page === 'pembelian') { gLihatPO(); $('#pov').scrollIntoView(); } } catch (e) { toast(e.message); }
     x.disabled = false; x.textContent = 'Lihat'; });
 }
 
@@ -1060,7 +1077,7 @@ function gApDaftar() {
   $('#apl').innerHTML = `<div class="baris"><b>Menunggu approval: ${tunggu.length}</b></div>${tunggu.length ? tabelPO(tunggu, 'Lihat PO') : `<p class="empty">${T(ap.cari) ? 'Tidak ditemukan' : 'Tidak ada Purchase Order yang menunggu'}</p>`}`;
   $('#aps').innerHTML = `<div class="baris"><b>Sudah diputuskan: ${sudah.length}</b></div>${tabelPO(sudah, 'Lihat PO')}`;
   $('#main').querySelectorAll('[data-po]').forEach(x => x.onclick = async () => { x.disabled = true; x.textContent = 'Memuat…';
-    try { ap.lihat = await ambilPO(x.dataset.po); ap.kabar = null; ap.tolak = false; if (page === 'approval') { gApproval(); v.scrollIntoView({behavior: tenang ? 'auto' : 'smooth'}); } } catch (e) { toast(e.message); x.disabled = false; x.textContent = 'Lihat PO'; } });
+    try { ap.lihat = await ambilPO(x.dataset.po); ap.kabar = null; ap.tolak = false; if (page === 'approval') { gApproval(); v.scrollIntoView(); } } catch (e) { toast(e.message); x.disabled = false; x.textContent = 'Lihat PO'; } });
 }
 function gApproval() {
   const v = $('#apv'), p = ap.lihat;
@@ -1257,10 +1274,10 @@ function bunyi(ok) {
 }
 document.addEventListener('keydown', e => {
   if (!saya && !$('.login') || e.ctrlKey && e.key !== 'j' || e.altKey || e.metaKey || e.isComposing) return;
-  const kini = performance.now(), jeda = kini - SC.w, akhir = e.key === 'Enter' || e.key === 'Tab' || e.ctrlKey;
-  if (akhir) { const t = T(SC.b); if (jeda < 120 && POLA_QR.test(t)) { e.preventDefault(); e.stopImmediatePropagation(); tangkap(t); } SC.b = ''; return; }
+  const kini = e.timeStamp || performance.now(), jeda = kini - SC.w, akhir = e.key === 'Enter' || e.key === 'Tab' || e.ctrlKey;
+  if (akhir) { const t = T(SC.b); if (jeda < 300 && POLA_QR.test(t)) { e.preventDefault(); e.stopImmediatePropagation(); tangkap(t); } SC.b = ''; return; }
   if (e.key.length !== 1) return;
-  if (jeda > 80 || !SC.b) { SC.b = ''; SC.el = e.target; SC.v = 'value' in e.target ? e.target.value : null; }
+  if (jeda > 100 || !SC.b) { SC.b = ''; SC.el = e.target; SC.v = 'value' in e.target ? e.target.value : null; }
   SC.b += e.key; SC.w = kini; clearTimeout(SC.t);
   if (POLA_QR.test(T(SC.b)) && SC.b.length > 9) SC.t = setTimeout(() => { const t = T(SC.b); SC.b = ''; if (POLA_QR.test(t)) tangkap(t); }, 130);      // scanner tanpa Enter
 }, true);
@@ -1644,7 +1661,7 @@ function gPilihKeluar(fm, otomatis) {
   if ($('#pkb')) $('#pkb').onclick = () => { if (x) tambahKl(x[0]); buka('keluar'); };
 }
 /* ---- Logika berpikir ASK BLNX tanpa AI: bahasa santai dirapikan, lalu beberapa data digabung menjadi kesimpulan dan saran ---- */
-const GAUL = {brp: 'berapa', brapa: 'berapa', brpa: 'berapa', stock: 'stok', stk: 'stok', stoknya: 'stok', abis: 'habis', abisnya: 'habis', abs: 'habis', gmn: 'gimana', gmna: 'gimana', gimna: 'gimana', bgmn: 'gimana', bagaimana: 'gimana', knp: 'kenapa', knapa: 'kenapa', napa: 'kenapa', mengapa: 'kenapa', yg: 'yang', dgn: 'dengan', dg: 'dengan', utk: 'untuk', tuk: 'untuk', buat: 'untuk', bln: 'bulan', thn: 'tahun', tgl: 'tanggal', hri: 'hari', skrg: 'sekarang', skg: 'sekarang', skrang: 'sekarang', kmrn: 'kemarin', kmrin: 'kemarin', kmren: 'kemarin', kalo: 'kalau', klo: 'kalau', klw: 'kalau', kl: 'kalau', trus: 'terus', trs: 'terus', blm: 'belum', blum: 'belum', belom: 'belum', sdh: 'sudah', udah: 'sudah', udh: 'sudah', dah: 'sudah', ga: 'tidak', gak: 'tidak', ngga: 'tidak', nggak: 'tidak', gk: 'tidak', tdk: 'tidak', enggak: 'tidak', engga: 'tidak', aja: 'saja', aj: 'saja', doang: 'saja', bgt: 'banget', byk: 'banyak', bnyk: 'banyak', dikit: 'sedikit', cek: 'lihat', liat: 'lihat', liatin: 'lihat', kasih: 'tampilkan', kasi: 'tampilkan', tunjukin: 'tampilkan', tampilin: 'tampilkan', cariin: 'cari', donlot: 'unduh', donlod: 'unduh', dwnload: 'unduh', downlod: 'unduh', unduhin: 'unduh', brg: 'barang', barangnya: 'barang', spt: 'sparepart', sparepat: 'sparepart', spare: 'sparepart', part: 'sparepart', hrg: 'harga', hrga: 'harga', harganya: 'harga', duit: 'biaya', ongkos: 'biaya', supplayer: 'supplier', suplaier: 'supplier', suplier: 'supplier', vendor: 'supplier', toko: 'supplier', pemakain: 'pemakaian', pakenya: 'pemakaian', pake: 'pakai', dipake: 'dipakai', kepake: 'dipakai', servis: 'service', serpis: 'service', anggaran: 'budget', bujet: 'budget', budjet: 'budget', opnam: 'opname', opnem: 'opname', telat: 'terlambat', kelewat: 'terlambat', kelewatan: 'terlambat', tolongin: 'tolong', tlg: 'tolong', plis: 'tolong', dimana: 'mana', dmn: 'mana', siapin: 'siapkan', bikinin: 'buat', beliin: 'beli', pesen: 'pesan', msh: 'masih', krn: 'karena', jg: 'juga', tp: 'tapi', sm: 'sama', dr: 'dari', sampe: 'sampai', smpe: 'sampai', nyampe: 'sampai', input: 'input', masukin: 'masukkan', masukan: 'masukkan', uplod: 'upload', aplot: 'upload', unggah: 'upload', upld: 'upload', foto2: 'foto', oil: 'oli', ongkir: 'biaya kirim', hrs: 'harus', hrus: 'harus', mesti: 'harus', kudu: 'harus', gede: 'besar', gedenya: 'besar', kecilnya: 'kecil', perhatiin: 'perhatikan', diperhatiin: 'perhatikan', diperhatikan: 'perhatikan', bandingin: 'bandingkan', dibandingin: 'bandingkan', urutin: 'urutkan', jgn: 'jangan', bs: 'bisa', bsa: 'bisa', dl: 'dulu', dlu: 'dulu', lg: 'lagi', smua: 'semua', smw: 'semua', gudangnya: 'gudang', nunggu: 'menunggu', nungguin: 'menunggu', dibeliin: 'dibeli', kebeli: 'dibeli', keluarin: 'keluarkan', catet: 'catat', catetin: 'catat', cukupnya: 'cukup', nyisa: 'sisa', kesisa: 'sisa', habisin: 'habis', nov: 'november', okt: 'oktober', des: 'desember', ags: 'agustus', agt: 'agustus', sept: 'september'};
+const GAUL = {kritis: 'minimum', menipis: 'minimum', brp: 'berapa', brapa: 'berapa', brpa: 'berapa', stock: 'stok', stk: 'stok', stoknya: 'stok', abis: 'habis', abisnya: 'habis', abs: 'habis', gmn: 'gimana', gmna: 'gimana', gimna: 'gimana', bgmn: 'gimana', bagaimana: 'gimana', knp: 'kenapa', knapa: 'kenapa', napa: 'kenapa', mengapa: 'kenapa', yg: 'yang', dgn: 'dengan', dg: 'dengan', utk: 'untuk', tuk: 'untuk', buat: 'untuk', bln: 'bulan', thn: 'tahun', tgl: 'tanggal', hri: 'hari', skrg: 'sekarang', skg: 'sekarang', skrang: 'sekarang', kmrn: 'kemarin', kmrin: 'kemarin', kmren: 'kemarin', kalo: 'kalau', klo: 'kalau', klw: 'kalau', kl: 'kalau', trus: 'terus', trs: 'terus', blm: 'belum', blum: 'belum', belom: 'belum', sdh: 'sudah', udah: 'sudah', udh: 'sudah', dah: 'sudah', ga: 'tidak', gak: 'tidak', ngga: 'tidak', nggak: 'tidak', gk: 'tidak', tdk: 'tidak', enggak: 'tidak', engga: 'tidak', aja: 'saja', aj: 'saja', doang: 'saja', bgt: 'banget', byk: 'banyak', bnyk: 'banyak', dikit: 'sedikit', cek: 'lihat', liat: 'lihat', liatin: 'lihat', kasih: 'tampilkan', kasi: 'tampilkan', tunjukin: 'tampilkan', tampilin: 'tampilkan', cariin: 'cari', donlot: 'unduh', donlod: 'unduh', dwnload: 'unduh', downlod: 'unduh', unduhin: 'unduh', brg: 'barang', barangnya: 'barang', spt: 'sparepart', sparepat: 'sparepart', spare: 'sparepart', part: 'sparepart', hrg: 'harga', hrga: 'harga', harganya: 'harga', duit: 'biaya', ongkos: 'biaya', supplayer: 'supplier', suplaier: 'supplier', suplier: 'supplier', vendor: 'supplier', toko: 'supplier', pemakain: 'pemakaian', pakenya: 'pemakaian', pake: 'pakai', dipake: 'dipakai', kepake: 'dipakai', servis: 'service', serpis: 'service', anggaran: 'budget', bujet: 'budget', budjet: 'budget', opnam: 'opname', opnem: 'opname', telat: 'terlambat', kelewat: 'terlambat', kelewatan: 'terlambat', tolongin: 'tolong', tlg: 'tolong', plis: 'tolong', dimana: 'mana', dmn: 'mana', siapin: 'siapkan', bikinin: 'buat', beliin: 'beli', pesen: 'pesan', msh: 'masih', krn: 'karena', jg: 'juga', tp: 'tapi', sm: 'sama', dr: 'dari', sampe: 'sampai', smpe: 'sampai', nyampe: 'sampai', input: 'input', masukin: 'masukkan', masukan: 'masukkan', uplod: 'upload', aplot: 'upload', unggah: 'upload', upld: 'upload', foto2: 'foto', oil: 'oli', ongkir: 'biaya kirim', hrs: 'harus', hrus: 'harus', mesti: 'harus', kudu: 'harus', gede: 'besar', gedenya: 'besar', kecilnya: 'kecil', perhatiin: 'perhatikan', diperhatiin: 'perhatikan', diperhatikan: 'perhatikan', bandingin: 'bandingkan', dibandingin: 'bandingkan', urutin: 'urutkan', jgn: 'jangan', bs: 'bisa', bsa: 'bisa', dl: 'dulu', dlu: 'dulu', lg: 'lagi', smua: 'semua', smw: 'semua', gudangnya: 'gudang', nunggu: 'menunggu', nungguin: 'menunggu', dibeliin: 'dibeli', kebeli: 'dibeli', keluarin: 'keluarkan', catet: 'catat', catetin: 'catat', cukupnya: 'cukup', nyisa: 'sisa', kesisa: 'sisa', habisin: 'habis', nov: 'november', okt: 'oktober', des: 'desember', ags: 'agustus', agt: 'agustus', sept: 'september'};
 const KATA_KUNCI = ['pemakaian', 'pembelian', 'supplier', 'service', 'budget', 'minimum', 'deadstock', 'kepatuhan', 'terlambat', 'rencana', 'purchase', 'opname', 'termurah', 'termahal', 'terbesar', 'terkecil', 'terbaru', 'terakhir', 'kategori', 'sparepart', 'bandingkan', 'rekomendasi', 'prioritas', 'ringkasan', 'berapa', 'barang', 'keluar', 'januari', 'februari', 'agustus', 'september', 'oktober', 'november', 'desember'];
 /* Jumlah huruf yang berbeda; berhenti bila lewat dari batas. */
 function jarak(a, b, maks) {
@@ -1741,12 +1758,208 @@ async function sisaBarang(q, p) {
   return {teks: `Ada ${num(l.length)} barang yang cocok, ${num(l.filter(g => g.s > 0).length)} masih ada stoknya. Paling banyak ${l[0].n}, sisa ${num(l[0].s)} ${l[0].sat}.`, poin: semua ? [`Barang keluar terakhir: ${(itemB(semua[1]) || [])[1]}, ${ringkasKeluar(semua)}`] : [], judul: ['NAMA SPAREPARTS', 'SISA', 'SATUAN', 'BARANG KELUAR TERAKHIR', 'PEMAKAIAN TERAKHIR'], baris: b, nama: 'Sisa barang', menu: tampilMenu('keluar') ? 'keluar' : ''};
 }
 /* q: pertanyaan yang sudah dirapikan, p: hasil bacaTanya. null: diteruskan ke pencarian data biasa. */
-async function otak(q, p) {
+/* ---- Analisis Mini BLNX: dihitung langsung dari data yang boleh dilihat akun ini ---- */
+const KAMUS = [[/dead ?stoc?k/, 'DEADSTOCK adalah barang yang masih ada stoknya tetapi sudah lama tidak dipakai, jadi uangnya diam di gudang.'], [/minimum/, 'Minimum stock adalah jumlah paling sedikit yang sebaiknya selalu ada di gudang. Bila stok di bawahnya, barang itu perlu dibeli.'], [/patuh/, 'Kepatuhan service adalah persentase penggantian yang dilakukan sesuai jadwal dibanding semua yang harus diservice pada bulan itu.'], [/opname/, 'Stock opname adalah menghitung barang fisik di gudang lalu mencocokkannya dengan stok di sistem.'], [/kode pakai/, 'KODE PAKAI adalah nomor unik tiap pembelian barang. Nomor ini yang dibaca dari barcode dan dipakai saat barang keluar dan dipasang.'], [/life ?time|umur pakai/, 'Lifetime adalah umur pakai barang dalam KM atau HM sebelum harus diganti.'], [/pemutihan|penyesuaian/, 'Pemutihan adalah menyamakan stok sistem dengan stok fisik bila ada selisih. Caranya lewat STOCK OPNAME, tab UPLOAD EXCEL.'], [/\bhm\b/, 'HM (hour meter) adalah jam kerja mesin, dipakai untuk WL dan FORKLIFT.'], [/\bkm\b/, 'KM adalah jarak tempuh kendaraan.'], [/purchase order|\bpo\b/, 'Purchase Order adalah surat pesanan pembelian yang diajukan lalu disetujui sebelum barang dibeli.'], [/draft/, 'Draft barang keluar berisi barang yang sudah discan tetapi belum ditekan Finish, jadi stoknya belum berkurang.'], [/budget/, 'Budget adalah perkiraan biaya penggantian sparepart menurut jadwalnya, dibandingkan dengan pembelian yang terjadi.']];
+/* Hitungan: "15% dari 2.500.000", "12 x 350 ribu". */
+function hitungan(t) {
+  let s = t.toLowerCase().replace(/rp\.?/g, ' ').replace(/(\d[\d.]*(?:,\d+)?)\s*(ribu|rb|juta|jt|miliar|milyar)\b/g, (_, n, k) => ' ' + String(keAngka(n) * {ribu: 1e3, rb: 1e3, juta: 1e6, jt: 1e6, miliar: 1e9, milyar: 1e9}[k]).replace('.', ',') + ' ');
+  s = s.replace(/persen/g, '%').replace(/%\s*dari/g, '% *').replace(/\b(dikali|kali|x)\b/g, '*').replace(/\b(dibagi|bagi)\b|[:÷]/g, '/').replace(/\b(ditambah|tambah)\b/g, '+').replace(/\b(dikurangi|dikurang|kurang)\b/g, '-').replace(/\b(berapa|hitung|hitungkan|tolong|coba|hasil|hasilnya|dari|sama dengan|itu|ya|adalah)\b|[?=!]/g, ' ').trim();
+  if (!/^[\d.,\s+\-*/%()]+$/.test(s) || !/[+\-*/%]/.test(s) || !/\d/.test(s) || /^\d{1,4}\s*[-/]\s*\d{1,2}\s*[-/]\s*\d{1,4}$/.test(s)) return null;
+  const k = s.match(/\d[\d.]*(?:,\d+)?|[+\-*/%()]/g) || []; let i = 0;
+  const satu = () => { let v; if (k[i] === '(') { i++; v = jumlah(); if (k[i++] !== ')') throw 0; } else if (k[i] === '-') { i++; return -satu(); } else { v = keAngka(k[i++] || ''); if (v === null) throw 0; } while (k[i] === '%') { i++; v /= 100; } return v; };
+  const kali = () => { let v = satu(); while (k[i] === '*' || k[i] === '/') { const o = k[i++], w = satu(); v = o === '*' ? v * w : v / w; } return v; };
+  const jumlah = () => { let v = kali(); while (k[i] === '+' || k[i] === '-') { const o = k[i++], a = i, w = kali() * (k[i - 1] === '%' && i - a === 2 ? v : 1); v = o === '+' ? v + w : v - w; } return v; };
+  try { const v = jumlah(); return i === k.length && isFinite(v) ? {teks: `Hasilnya ${num(Math.round(v * 1e4) / 1e4)}.`} : null; } catch (e) { return null; }
+}
+/* Seluruh riwayat pemakaian, diambil sekali lalu dipakai ulang selama 5 menit. s: tgl, unit, nopol, jenis, aset, nama, part, qty, kategori, km pasang, status */
+async function riwayatPakai() {
+  if (!bolehAs('pemakaian')) return null;
+  const r = as.rw; if (r && r.u === usaha && r.n === saya.nama && Date.now() - r.w < 3e5) return r.b;
+  const x = await api('cariPemakaian', {kata: [], dari: '', sampai: ''}); as.rw = {u: usaha, n: saya.nama, w: Date.now(), b: x.baris}; return x.baris;
+}
+const qtyPakai = x => typeof x.s[7] === 'number' ? x.s[7] : 1;
+const masaTanya = p => !p.dari ? '' : p.dari === p.sampai ? ' tanggal ' + tgl(p.dari) : p.dari.slice(0, 7) === p.sampai.slice(0, 7) ? (p.dari.endsWith('-01') && /-3\d$/.test(p.sampai) ? ' ' + namaBulan(p.dari.slice(0, 7)) : ' ' + tgl(p.dari) + ' sampai ' + tgl(p.sampai)) : p.dari.endsWith('-01-01') ? ' tahun ' + p.dari.slice(0, 4) : ' ' + namaBulan(p.dari.slice(0, 7)) + ' sampai ' + namaBulan(p.sampai.slice(0, 7));
+const dalamMasa = (b, p) => p.dari ? b.filter(x => x.t && x.t.slice(0, 10) >= p.dari && x.t.slice(0, 10) <= p.sampai) : b;
+const unitTanya = (q, nama) => { const s = ' ' + T(q).replace(/\b([A-Z]) ?-?0*(\d{1,2})\b/g, (_, a, n) => a + '-' + pad(+n)) + ' ', s2 = ' ' + T(q) + ' '; return [...new Set(nama)].filter(Boolean).filter(u => s.includes(' ' + T(u) + ' ') || s2.includes(' ' + T(u) + ' ')); };
+const BUKAN_ITEM = new Set('ATAS BAWAH UNTUK UNIT KECIL BESAR PANJANG PENDEK KALI LITER PCS LAMA BARU BIASA RATA RENDAH SERING JARANG AMBIL SIAPA BOROS LAPORAN MANAJER UANG KERJA JALAN HARI BULAN DEPAN LEWAT NILAI AMAN'.split(' '));
+/* Kata yang benar-benar ada di nama barang; kata lain diabaikan supaya kalimat panjang tetap terbaca. */
+function itemTanya(p, nama) {
+  const n = [...new Set(nama.map(T))], w = (p.kata || []).filter(k => k.length > 1 && !BUKAN_ITEM.has(k) && !/^\d+$/.test(k) && !/^[A-Z]-\d+$/.test(k)); let k = w.filter(x => n.some(y => awalKata(y, x)));
+  if (!k.length) k = perbaikiKata(w.filter(x => x.length > 4), nama).filter(x => n.some(y => awalKata(y, x)));
+  while (k.length > 1 && !n.some(y => cocokNama(y, k))) k.pop();
+  return k;
+}
+/* "oli" berarti OLI MESIN, bukan SEAL OLI, selama ada nama yang diawali kata itu. */
+const cocokUtama = (nama, k) => { const f = k.join(' '), b = nama.map(T), a = [n => n.startsWith(f), n => n.includes(f), n => n.startsWith(k[0])].find(g => b.some(n => g(n) && cocokNama(n, k))); return n => cocokNama(n, k) && (!a || a(T(n))); };
+const kelompokkan = (b, f, isi) => { const o = new Map(); b.forEach(x => { const k = f(x); if (!T(k)) return; const y = o.get(T(k)) || o.set(T(k), {k: k, n: 0, j: 0, t: '', b: []}).get(T(k)); y.n++; y.j += isi(x); if (x.t > y.t) y.t = x.t; y.b.push(x); }); return [...o.values()]; };
+const GEJALA = [[/panas|overheat/, 'Mesin panas', ['Air radiator dan selangnya: kurang, bocor, atau tersumbat', 'Tali kipas kendur dan kisi radiator kotor', 'Thermostat dan water pump', 'Level dan umur oli mesin', 'Hentikan unit dulu bila jarum masuk merah. Buka tutup radiator setelah dingin'], /RADIATOR|COOLANT|THERMO|WATER PUMP|BELT|KIPAS|OLI MESIN/],
+  [/asap|ngebul/, 'Asap tidak normal', ['Hitam: filter udara kotor atau semprotan injektor berlebih', 'Biru: oli ikut terbakar, cek level oli, ring piston, dan turbo', 'Putih terus-menerus: air masuk ruang bakar atau solar tidak terbakar sempurna, cek air radiator berkurang atau tidak'], /FILTER (UDARA|SOLAR)|INJEK|NOZZLE|TURBO|RING|OLI MESIN/],
+  [/tekor|susah|sulit|tidak (mau |bisa )?(hidup|nyala|start)|mogok/, 'Mesin susah hidup', ['Tegangan accu dan kebersihan terminalnya', 'Dinamo starter, relay, dan sekring', 'Filter solar dan separator: tersumbat, ada air, atau masuk angin', 'Pengisian alternator bila accu sering tekor'], /ACCU|STARTER|FILTER SOLAR|SEPARATOR|ALTERNATOR|RELAY|SEKRING|FUSE/],
+  [/\brem\b|blong/, 'Rem bermasalah', ['Jangan jalankan unit sebelum rem diperiksa', 'Level minyak rem dan rembesan di selang atau master rem', 'Tebal kampas rem', 'Angin palsu di saluran, perlu dibuang anginnya'], /REM/],
+  [/hidrolik|hydraulic|angkat|bucket|garpu|fork/, 'Hidrolik lemah', ['Level oli hidrolik dan rembesan di selang serta seal silinder', 'Filter hidrolik tersumbat', 'Tekanan pompa dan setelan relief valve'], /HI?Y?DR|HOSE|SEAL/],
+  [/transmisi|gigi|selip|tidak (mau |bisa )?(jalan|bergerak)|persneling|kopling/, 'Transmisi bermasalah', ['Level dan umur oli transmisi', 'Filter transmisi tersumbat', 'Kampas kopling aus dan tekanan oli transmisi rendah'], /TRANSMISI|KOPLING/],
+  [/solar|bbm/, 'Boros solar', ['Filter udara kotor', 'Tekanan ban kurang', 'Injektor dan filter solar', 'Rembesan di saluran solar'], /FILTER (UDARA|SOLAR)|INJEK|NOZZLE|SEPARATOR/],
+  [/rembes|bocor|boros oli/, 'Kebocoran', ['Bersihkan dulu, jalankan sebentar, lalu lihat titik basahnya', 'Seal, gasket, dan sambungan selang', 'Baut penutup dan drain plug', 'Catat berapa banyak oli berkurang tiap hari'], /SEAL|HOSE|GASKET|PACKING|O.?RING|OLI/],
+  [/\bban\b/, 'Ban cepat aus atau bermasalah', ['Tekanan angin sesuai standar', 'Aus sebelah: cek setelan roda dan kaki-kaki', 'Muatan berlebih dan kondisi jalan kerja'], /\bBAN\b/],
+  [/getar/, 'Unit bergetar', ['Karet dan baut dudukan mesin', 'Cross joint dan baut kopel', 'Bearing roda dan keseimbangan roda'], /MOUNTING|JOINT|KOPEL|BEARING/],
+  [/bunyi|suara|berisik/, 'Bunyi tidak normal', ['Level dan umur oli mesin. Matikan unit bila tekanan oli turun', 'Tali kipas, tensioner, dan bearing alternator', 'Setelan klep dan injektor bila bunyinya mengikuti putaran mesin', 'Bearing roda, gardan, atau cross joint bila bunyi hanya saat jalan'], /OLI (MESIN|GARDAN)|BELT|BEARING|KLEP|JOINT|INJEK/]];
+async function analisis(q, p, asli) {
+  const ada = re => re.test(q), h0 = hitungan(asli || ''); if (h0) return h0;
+  if (ada(/apa (itu|arti|maksud)|arti(nya)? (dari )?|maksud(nya)? (dari )?|pengertian/) && !ada(/berapa/)) { const d = KAMUS.find(x => x[0].test(q)); if (d) return {teks: d[1]}; }
+  if (ada(/chat ?gpt|gemini|claude|google|internet|presiden|cuaca|berita|resep|kamu.*(pintar|robot|manusia)/)) return {teks: 'Saya menghitung langsung dari data web ini, jadi untuk stok, pembelian, service, dan unit jawabannya sesuai data. Saya tidak tersambung ke internet, jadi pertanyaan umum di luar itu belum bisa saya jawab.', contoh: 1};
+  const jelas = p.data && !p.tebak;
+  // lanjutan untuk tabel jawaban sebelumnya
+  const L = as.tabel;
+  if (L && L.baris.length && (!jelas || /^(yang |tolong |coba |itu )*(atas |di atas |itu |tadi )*(urut|jumlahkan)/.test(q) && !p.dari && p.kata.every(k => /^(ATAS|TADI|URUT\w*|JUMLAHKAN|TERMURAH|TERMAHAL)$/.test(k))) && ada(/urut|\b(total|jumlah)(kan|nya)?\b.*(itu|tadi|berapa|semua)|\b(yang )?(paling|ter)\w*\b.*\b(tadi|itu|di atas)\b/) && !unitTanya(q, [...new Set(L.baris.flat().map(String))].slice(0, 400)).length) {
+    const angka = L.judul.map((_, i) => i).filter(i => L.baris.some(b => typeof b[i] === 'number')), cari = [[/harga|murah|mahal/, /HARGA|TOTAL|BIAYA|NILAI/], [/tanggal|lama|baru/, /TGL|TANGGAL|TERAKHIR/], [/stok|sisa/, /STOK|SISA/], [/qty|banyak|sedikit/, /QTY|JUMLAH|STOK|SISA/]].find(x => x[0].test(q)); let i = cari ? L.judul.findIndex((j, n) => cari[1].test(j) && (angka.includes(n) || /TGL|TANGGAL|TERAKHIR/.test(j) && cari[0].test('tanggal'))) : -1; if (i < 0 && cari && cari[1].test('HARGA')) return {teks: 'Tabel tadi tidak memuat harga. Tulis datanya, misalnya "harga filter oli".'}; if (i < 0) i = angka.filter(n => !/%/.test(L.judul[n])).pop();
+    if (i !== undefined && ada(/urut|paling|ter/) && !ada(/^(total|jumlah)/)) { const naik = ada(/murah|kecil|sedikit|rendah|lama\b|terlama/), b = [...L.baris].sort((x, y) => { const c = x[i], d = y[i]; if (typeof c !== typeof d) return typeof c === 'number' ? -1 : 1; return (c < d ? -1 : c > d ? 1 : 0) * (naik ? 1 : -1); }); return {teks: `Saya urutkan menurut ${L.judul[i]}, dari yang ${/^D:/.test(b[0][i]) ? (naik ? 'terlama' : 'terbaru') : naik ? 'terkecil' : 'terbesar'}.`, judul: L.judul, baris: b, nama: L.nama, menu: L.menu}; }
+    if (angka.length && ada(/total|jumlah/)) return {teks: `Dari ${num(L.baris.length)} baris tadi:`, poin: angka.filter(i => !/HARGA (SATUAN|SEBELUM|TER)|%|RATA|KM\/HM|MINIMUM/.test(L.judul[i])).map(i => { const n = jumlahKan(L.baris, b => typeof b[i] === 'number' ? b[i] : 0); return `${L.judul[i]}: ${/HARGA|TOTAL|BIAYA|NILAI/.test(L.judul[i]) && !/HM|KM|QTY|DAY/.test(L.judul[i]) ? rp(n) : num(bulat(n))}`; })};
+  }
+  if (tampilMenu('dash') && !D) await muat();
+  const D1 = tampilMenu('dash') && D, kini = D1 ? D.budget.kini : HARI.slice(0, 7), harga = D1 ? hargaAkhir() : new Map(), biaya = x => { const h = harga.get(T(x.s[5])); return h ? h.h * qtyPakai(x) : 0; };
+  const unit = unitTanya(q, [...(D1 ? jadwal().map(x => x.s[0]) : []), ...(KM ? KM.unit.map(x => x.u) : [])]);
+  // gejala kerusakan
+  if (ada(/\b(bunyi|suara|berisik|panas|overheat|asap|ngebul|susah|sulit|tidak (mau |bisa )?(hidup|nyala|start|jalan|bergerak)|mogok|rembes|bocor|lemah|lemot|loyo|berat|selip|getar|bergetar|blong|tekor|boros (solar|bbm|oli)|kenapa.*(rusak|mati|aus)|cepat (aus|habis))\b/) && !ada(/\b(web|stok|sisa|beli|harga|budget|berapa|patuh\w*|scan|aplikasi)\b/)) {
+    const g = GEJALA.find(x => x[0].test(q)); if (g) { const R = await riwayatPakai(), u = unit, l = R && u.length ? R.filter(x => u.includes(x.s[1]) && g[3].test(T(x.s[5]))).slice(0, 8) : [];
+      return {teks: `${g[1]}${u.length ? ' di ' + namaKe(u) : ''}. Yang biasanya perlu dicek dulu:`, poin: g[2], akhir: 'Ini panduan umum, pastikan lewat pemeriksaan mekanik.' + (l.length ? ` Penggantian terkait di ${namaKe(u)}:` : ''), ...(l.length ? {judul: ['TGL PASANG', 'NO. UNIT', 'NAMA SPAREPART', 'QTY', 'KM/HM PASANG'], baris: l.map(x => [x.s[0], x.s[1], x.s[5], x.s[7], x.s[9]]), nama: 'Penggantian ' + u.join(' '), menu: 'dash'} : {})}; }
+  }
+  if (bolehAs('kmhm') && ada(/(berapa|daftar|apa saja|apa aja).*\bunit\b|\bunit\b.*(berapa|apa saja|aktif)/) && !unit.length && p.kata.every(k => /^(AKTIF|JUMLAH|DAFTAR|TERDAFTAR|PUNYA)$/.test(k)) && !ada(/belum|butuh|lewat|service|ganti|beli/)) { await ambilKM(); return {teks: `Ada ${num(KM.unit.length)} unit aktif: ${namaKe(KM.unit.map(x => x.u))}.`, menu: 'harian'}; }
+  // laporan
+  if (D1 && ada(/\blaporan\b|untuk (atasan|manajer|manager|bos|direktur|pimpinan|meeting|rapat)/) && !p.kata.some(k => !/^(MANAJER|MANAGER|ATASAN|BOS|DIREKTUR|PIMPINAN|MEETING|RAPAT|BIKIN|LAPORAN|RESUME|SINGKAT)$/.test(k)) && !jelas) return laporanSingkat(p);
+  if (D1 && ada(/(kerja|lakukan|selesai|urus|tangan)\w*.*(hari ini|dulu|sekarang)|(harus|perlu) (saya |aku |kita )?(di)?(kerja|lakukan|urus)/) && !jelas) return otak('ringkasan', bacaTanya('ringkasan'));
+  // purchase order yang menunggu
+  if (bolehAs('po') && p.data === 'po' && ada(/belum|menunggu|pending|\bacc\b|approv|setuju|ditolak/) && !p.kata.filter(k => !/^(ACC|PENDING|APPROVE|APPROVAL|APPROVED|DITOLAK|DISETUJUI)$/.test(k)).length) {
+    if (!po.daftar) await muatDaftar(); const s = ada(/ditolak/) ? 'DITOLAK' : ada(/belum|menunggu|pending/) ? 'MENUNGGU' : 'DISETUJUI', l = dalamMasa(po.daftar.map(x => ({t: String(x.tgl).slice(0, 10), x: x})), p).map(x => x.x).filter(x => x.status === s), kt = {MENUNGGU: 'menunggu approval', DITOLAK: 'ditolak', DISETUJUI: 'sudah disetujui'}[s];
+    return l.length ? {teks: `${num(l.length)} Purchase Order ${kt}${masaTanya(p)}, total ${rp(jumlahKan(l, x => x.total))}.`, judul: JPO, baris: barisPO(l), nama: 'PO ' + kt, menu: s === 'MENUNGGU' && tampilMenu('approval') ? 'approval' : 'pembelian'} : {teks: `Tidak ada Purchase Order yang ${kt}${masaTanya(p)}.`, menu: 'pembelian'};
+  }
+  // kepatuhan
+  if (D1 && p.data === 'kepatuhan' && !p.kata.filter(k => !/^(RENDAH|TINGGI|JELEK|TURUN|BAGUS|PERSEN|TREN|GRAFIK|HISTORI|HISTORIS)$/.test(k)).length) {
+    const R = D.kepatuhan.riwayat || {}, bl = [...Object.keys(R).sort(), D.kepatuhan.bulan], isi = m => m === D.kepatuhan.bulan ? D.kepatuhan.baris : R[m] || [], pr = m => persenPatuh(isi(m)), m = p.dari && bl.includes(p.dari.slice(0, 7)) ? p.dari.slice(0, 7) : D.kepatuhan.bulan, b = isi(m), nok = b.filter(x => !x.ok), sb = bl[bl.indexOf(m) - 1];
+    if (p.dari && !bl.includes(p.dari.slice(0, 7))) return {teks: `Kepatuhan service ${namaBulan(p.dari.slice(0, 7))} tidak tersedia. Yang ada ${namaBulan(bl[0])} sampai ${namaBulan(bl[bl.length - 1])}.`};
+    const tren = {judul: ['BULAN', 'HARUS DISERVICE', 'REALISASI', 'KEPATUHAN (%)'], baris: [...bl].reverse().map(x => [namaBulan(x), isi(x).length, isi(x).filter(y => y.ok).length, pr(x)]), rapat: 1};
+    const u = kelompokkan(nok, x => x.s[0], () => 1).sort((x, y) => y.n - x.n), it = kelompokkan(nok, x => x.s[3], () => 1).sort((x, y) => y.n - x.n), sebut = l => namaKe(l.slice(0, 3).map(x => `${x.k} (${num(x.n)})`));
+    return {teks: `Kepatuhan service ${namaBulan(m)} ${num(pr(m))}%: ${num(b.length - nok.length)} dari ${num(b.length)} sudah direalisasi.${sb && isi(sb).length ? ` ${namaBulan(sb)} ${num(pr(sb))}%.` : ''}`, poin: nok.length ? [`Belum direalisasi terbanyak di unit ${sebut(u)}`, `Barang yang paling banyak terlewat: ${sebut(it)}`] : [], ...(ada(/tren|per bulan|grafik|histori|tiap bulan|kenapa/) || !nok.length ? tren : {judul: D.kepatuhan.judul, baris: nok.map(x => x.s)}), nama: 'Kepatuhan ' + namaBulan(m), menu: 'dash', unduh: p.unduh};
+  }
+  // KM/HM
+  if (bolehAs('kmhm') && ada(/\b(km|hm|kilometer|hour meter|jam kerja|jalan|beroperasi)\b/) && !ada(/rencana|barang|service|ganti/)) {
+    await ambilKM(); const U = unitTanya(q, KM.unit.map(x => x.u)), pd = p.dari && p.dari <= HARI ? p : {dari: new Date(Date.parse(HARI) - 30 * 864e5).toISOString().slice(0, 10), sampai: HARI}, ms = p.dari ? masaTanya(p) : ' 30 hari terakhir';
+    if (ada(/belum|lupa/) && ada(/input|isi|update/)) { const t = p.dari && p.dari === p.sampai ? p.dari : HARI, k = KM.unit.filter(x => !KM.data.some(d => d[0] === t && T(d[1]) === T(x.u))); return {teks: k.length ? `${num(k.length)} dari ${num(KM.unit.length)} unit belum diisi KM/HM-nya tanggal ${tgl(t)}: ${namaKe(k.map(x => x.u))}.` : `Semua unit sudah diisi tanggal ${tgl(t)}.`, menu: 'harian'}; }
+    if (U.length && ada(/sekarang|terakhir|berapa|posisi|saat ini/) && !p.dari) return {teks: U.map(u => { const x = KM.unit.find(y => y.u === u), l = milik(u).slice(-1)[0]; return l ? `${u}: ${num(l[2])} ${x.satuan}, diisi ${tgl(l[0])}.` : typeof x.aktual === 'number' ? `${u}: ${num(x.aktual)} ${x.satuan}. Belum ada isian harian.` : `${u}: belum ada data.`; }).join('\n'), menu: 'harian'};
+    if (ada(/jarang|sering|paling|rata|banyak|sedikit|diam|nganggur|tidak jalan/)) {
+      const l = KM.unit.filter(x => !U.length || U.includes(x.u)).map(x => { const d = pakaiUnit(x.u).filter(y => y.p !== null && y.t >= pd.dari && y.t <= pd.sampai), n = jumlahKan(d, y => y.p); return {u: x.u, s: x.satuan, n: bulat(n), h: d.filter(y => y.p > 0).length, d: d.length}; }), isi = l.filter(x => x.d), naik = ada(/jarang|sedikit|diam|nganggur|tidak jalan/); isi.sort((x, y) => naik ? x.h - y.h || x.n - y.n : y.h - x.h || y.n - x.n);
+      if (!isi.length) return {teks: `Isian KM/HM${ms} belum cukup untuk dibandingkan. Minimal dua tanggal per unit.`, menu: 'harian'};
+      return {teks: `${naik ? 'Paling jarang jalan' : 'Paling sering jalan'}${ms}: ${isi[0].u}, ${num(isi[0].h)} hari dengan total ${num(isi[0].n)} ${isi[0].s}.`, judul: ['NO. UNIT', 'SATUAN', 'KM/HM', 'HARI JALAN', 'RATA-RATA PER HARI JALAN'], baris: isi.map(x => [x.u, x.s, x.n, x.h, x.h ? bulat(x.n / x.h) : 0]), nama: 'Aktivitas unit', menu: 'harian'};
+    }
+  }
+  // barang keluar: siapa
+  if (tampilMenu('keluar') && ada(/\bsiapa\b/) && ada(/ambil|keluar|input|bawa|minta|pakai/)) {
+    await muatBarang(); const k = itemTanya(p, B.item.map(x => x[1])), l = dalamMasa(B.keluar.map(x => ({t: x[4], x: x, i: itemB(x[1])})), p).filter(x => x.i && x.x[5] && (!k.length || cocokNama(x.i[1], k))).sort((a, z) => a.t < z.t ? 1 : -1);
+    if (!l.length) return {teks: `Belum ada barang keluar${k.length ? ' ' + k.join(' ') : ''}${masaTanya(p)} yang nama penginputnya tercatat.`, menu: 'keluar'};
+    return {teks: `Terakhir ${l[0].i[1]}, ${num(l[0].x[2])} ${l[0].i[4]}, diinput ${l[0].x[5]} pada ${tgl(l[0].t.slice(0, 10))} ${l[0].t.slice(11, 16)}.`, ...(l.length > 1 ? {judul: ['TGL KELUAR', 'NAMA SPAREPARTS', 'QTY', 'DIINPUT OLEH', 'GUDANG'], baris: l.map(x => ['D:' + x.t.slice(0, 10), x.i[1], x.x[2], x.x[5], x.x[7] || '-'])} : {}), nama: 'Barang keluar', menu: 'keluar'};
+  }
+  // nilai stok
+  if ((D1 || ['stok', 'harga'].some(tampilMenu)) && ada(/(nilai|rupiah|uang|harga)\w*\b.*\bstok|\bstok\b.*(nilai|rupiah|senilai|jadi uang)|aset gudang/) && !ada(/dead|minimum/) && !p.kata.filter(k => !/^(NILAI|RUPIAH|UANG|SENILAI|ASET|JADI)$/.test(k)).length) {
+    if (!A && ['stok', 'harga'].some(tampilMenu)) pasang('acuan', await api('getAcuan', false)); const pr = new Map(harga); if (A && ['stok', 'harga'].some(tampilMenu)) A.baris.forEach(x => { const k = T(x[0]); if (!pr.has(k) && typeof x[3] === 'number') pr.set(k, {h: x[3]}); });
+    const s = await stokNama(); if (s) { const l = [...s.values()].filter(x => x.n > 0).map(x => { const h = pr.get(T(x.nama)); return [x.nama, x.n, x.sat || '-', h ? h.h : '', h ? Math.round(h.h * x.n) : '']; }).sort((a, z) => (z[4] || 0) - (a[4] || 0)), t = jumlahKan(l, x => x[4] || 0), tp = l.filter(x => x[4] === '').length;
+      return {teks: `Perkiraan nilai stok sekarang ${rp(t)}, dari ${num(l.length)} nama barang, dihitung dengan harga beli terakhir.`, poin: [`Terbesar: ${namaKe(l.slice(0, 3).map(x => `${x[0]} (${rp(x[4] || 0)})`))}`, ...(tp ? [`${num(tp)} barang tidak punya harga, jadi belum ikut dihitung`] : [])], judul: ['NAMA ITEM', 'STOK', 'SATUAN', 'HARGA TERAKHIR', 'NILAI'], baris: l, nama: 'Nilai stok', menu: tampilMenu('stok') ? 'stok' : ''}; }
+  }
+  // sudah dibeli tetapi belum dipakai
+  if (['keluar', 'opname', 'pemakaian'].some(tampilMenu) && ada(/beli.*(belum|tidak).*(pakai|keluar)/)) {
+    await muatBarang(); const k = itemTanya(p, B.item.map(x => x[1])), l = B.item.filter(x => x[5] > 0 && x[6] && (!p.dari || x[6] >= p.dari && x[6] <= p.sampai) && (!k.length || cocokNama(x[1], k))).sort((a, z) => a[6] < z[6] ? 1 : -1);
+    return l.length ? {teks: `${num(l.length)} pembelian${masaTanya(p)} masih ada sisanya di gudang.`, judul: ['TGL PURCHASE', 'NAMA SPAREPARTS', 'PART NUMBER', 'KODE PAKAI', 'SISA', 'SATUAN'], baris: l.map(x => ['D:' + x[6], x[1], x[2] || '-', x[0], x[5], x[4]]), nama: 'Belum terpakai', menu: tampilMenu('opname') ? 'opname' : ''} : {teks: `Semua pembelian${masaTanya(p)} sudah terpakai.`};
+  }
+  // jarang atau tidak pernah dipakai
+  if (['keluar', 'opname', 'pemakaian'].some(tampilMenu) && ada(/(tidak pernah|belum pernah|jarang|tidak)( \w+)? ?(ke|di|ter)?(pakai|pakek|ganti|laku|gerak)/) && !unit.length) {
+    await muatBarang(); const s = new Map(); B.item.forEach(x => { if (x[5] > 0) { const y = s.get(T(x[1])) || s.set(T(x[1]), {n: x[1], j: 0, sat: x[4]}).get(T(x[1])); y.j = bulat(y.j + x[5]); } }); const ak = B.akhir || {}, tdk = ada(/pernah/), l = [...s.values()].map(x => { const a = ak[T(x.n)], h = harga.get(T(x.n)); return {x: x, t: a ? a[0] : '', v: h ? Math.round(h.h * x.j) : ''}; }).filter(x => !tdk || !x.t).sort((a, z) => a.t < z.t ? -1 : a.t > z.t ? 1 : (z.v || 0) - (a.v || 0)), nol = l.filter(x => !x.t);
+    return l.length ? {teks: `${num(nol.length)} barang masih ada stoknya tetapi belum pernah tercatat dipakai${D1 && nol.length ? `, senilai sekitar ${rp(jumlahKan(nol, x => x.v || 0))}` : ''}.`, judul: ['NAMA SPAREPARTS', 'STOK', 'SATUAN', 'TERAKHIR DIPAKAI', 'NILAI'], baris: l.map(x => [x.x.n, x.x.j, x.x.sat, x.t ? 'D:' + x.t : 'Belum pernah', x.v]), nama: 'Jarang dipakai', menu: 'dash'} : {teks: 'Semua barang yang ada stoknya pernah dipakai.'};
+  }
+  // prediksi pengeluaran
+  if (D1 && ada(/prediksi|estimasi|proyeksi|perkiraan|kira-?kira|ramal|butuh (dana|uang|biaya)/) && ada(/belanja|pembelian|beli|budget|biaya|pengeluaran|uang|dana/) && !itemTanya(p, [...harga.keys()]).length && !unit.length) {
+    const m = p.dari && p.dari.slice(0, 7) >= kini ? p.dari.slice(0, 7) : geserBulan(kini, 1), b = butuh().filter(x => x.t.slice(0, 7) === m), j = jumlahKan(b, x => x.n), bl = Array.from({length: 6}, (_, i) => geserBulan(kini, i - 6)), r = jumlahKan(bl, totalBulan) / 6, k = kelompokkan(b, x => x.k, x => x.n).sort((x, y) => y.j - x.j);
+    return {teks: `Perkiraan ${namaBulan(m)}: ${rp(Math.max(j, r))}.`, poin: [`Menurut jadwal penggantian ${rp(j)} untuk ${num(b.length)} item`, `Rata-rata pembelian 6 bulan terakhir ${rp(r)} per bulan`, k.length ? `Terbesar: ${namaKe(k.slice(0, 3).map(x => `${x.k} (${rp(x.j)})`))}` : ''].filter(Boolean), akhir: 'Saya memakai angka yang lebih tinggi dari keduanya.', ...(b.length ? {judul: D.budget.judul, baris: [...b].sort((x, y) => y.n - x.n).map(x => x.s)} : {}), nama: 'Perkiraan ' + namaBulan(m), menu: 'dash', unduh: p.unduh};
+  }
+  // pembelian: item, supplier, kategori
+  if (D1) {
+    const S = beliSemua(), k = itemTanya(p, S.map(x => x.s[3])), ck = k.length ? cocokUtama(S.map(x => x.s[3]), k) : null, punya = ck ? S.filter(x => ck(x.s[3])) : S, jm = (asli || '').toLowerCase().match(/\b(\d[\d.]*(?:,\d+)?)\s*(liter|ltr|l|pcs|buah|biji|unit|set|meter|mtr|botol|galon|drum|kg)?\b/);
+    if (k.length && jm && !unit.length && !p.dari && keAngka(jm[1]) > 0 && ada(/beli|pesan|butuh|perlu|harga|biaya/) && ada(/berapa|habis|total/) && !p.kata.some(x => /\d/.test(x) && x !== T(jm[1]) && !/^\d+(LITER|LTR|L|PCS)$/.test(x))) {
+      const n = keAngka(jm[1]), l = [...new Set(punya.map(x => T(x.s[3])))].map(x => [x, harga.get(x)]).filter(x => x[1]);
+      if (l.length) return {teks: l.length === 1 ? `${num(n)} ${l[0][1].sat || ''} ${l[0][0]} sekitar ${rp(n * l[0][1].h)}, dengan harga terakhir ${rp(l[0][1].h)} dari ${l[0][1].sup} (${tgl(l[0][1].t)}). Belum termasuk PPN.` : `Ada ${num(l.length)} barang yang cocok. Perkiraan untuk QTY ${num(n)}, belum termasuk PPN:`, ...(l.length > 1 ? {judul: ['NAMA ITEM', 'HARGA TERAKHIR', 'SUPPLIER TERAKHIR', 'PERKIRAAN BIAYA'], baris: l.map(x => [x[0], x[1].h, x[1].sup, Math.round(n * x[1].h)])} : {}), nama: 'Perkiraan biaya', menu: 'dash'};
+    }
+    if (k.length && ada(/supplier|beli.*\b(mana|siapa)\b|langganan/) && !ada(/murah|mahal|harga|naik|turun/)) {
+      const l = kelompokkan(dalamMasa(punya, p), x => x.s[2], x => x.n).sort((x, y) => y.n - x.n || (x.t < y.t ? 1 : -1)); if (l.length) return {teks: `${k.join(' ')} paling sering dibeli dari ${l[0].k}, ${num(l[0].n)} kali, terakhir ${tgl(l[0].t)}.`, judul: ['SUPPLIER', 'BERAPA KALI', 'TERAKHIR', 'HARGA TERAKHIR', 'TOTAL BELI'], baris: l.map(x => [x.k, x.n, 'D:' + x.t, x.b.reduce((a, y) => y.t >= a.t ? y : a).s[7], Math.round(x.j)]), nama: 'Supplier ' + k.join(' '), menu: 'dash'};
+    }
+    if (k.length && !unit.length && ada(/(terakhir|kapan).*\b(di)?beli|\bbeli\w*\b.*(terakhir|kapan)/) && !p.dari) { const b = [...punya].sort((a, z) => a.t < z.t ? 1 : -1), a = b[0]; if (a) return {teks: `${a.s[3]} terakhir dibeli ${tgl(a.t)} dari ${a.s[2]}, ${typeof a.s[5] === 'number' ? num(a.s[5]) + ' ' + (a.s[6] || '') : ''} seharga ${rp(a.s[7])} per satuan.`, judul: ['TGL PURCHASE', 'NAMA ITEM', 'SUPPLIER', 'QTY BELI', 'SATUAN', 'HARGA SATUAN'], baris: b.map(x => [x.s[0], x.s[3], x.s[2], x.s[5], x.s[6], x.s[7]]), nama: 'Pembelian ' + k.join(' '), menu: 'dash'}; }
+    if (!unit.length && (k.length || ada(/harga/) && ada(/barang|item|apa/)) && ada(/naik|turun|perubahan harga|tren harga/) && !ada(/budget|total|belanja/)) {
+      const l = kelompokkan(k.length ? punya : dalamMasa(S, p.dari ? p : {dari: geserBulan(kini, -11) + '-01', sampai: '9999'}), x => x.s[3], () => 1).map(x => { const b = x.b.filter(y => typeof y.s[7] === 'number').sort((a, z) => a.t < z.t ? 1 : -1); return b.length > 1 ? [x.k, b[1].s[7], b[0].s[7], persen(b[0].s[7], b[1].s[7]), 'D:' + b[0].t, b[0].s[2]] : null; }).filter(x => x && x[3] !== null && (k.length || (ada(/turun/) ? x[3] < 0 : x[3] > 0))).sort((a, z) => Math.abs(z[3]) - Math.abs(a[3]));
+      if (l.length) return {teks: `Dibanding pembelian sebelumnya: ${namaKe(l.slice(0, 4).map(x => `${x[0]} ${naikTurun(x[3])}`))}.`, judul: ['NAMA ITEM', 'HARGA SEBELUMNYA', 'HARGA TERAKHIR', 'PERUBAHAN (%)', 'TGL TERAKHIR', 'SUPPLIER TERAKHIR'], baris: l, nama: 'Perubahan harga ' + k.join(' '), menu: 'dash'};
+    }
+    const g = /supplier/.test(q) ? 'supplier' : /kategori/.test(q) ? 'kategori' : /barang|item|sparepart/.test(q) ? 'item' : '';
+    if (g && !k.length && !unit.length && ada(/\btop\b|paling|ter(besar|banyak|mahal|kecil|sering)/) && (g !== 'item' || ada(/beli|belanja|uang|biaya|pengeluaran|mahal/)) && !ada(/dipakai|pemakaian|stok|deadstock|budget|rencana|minimum/)) {
+      const pd = p.dari ? p : {dari: kini.slice(0, 4) + '-01-01', sampai: kini.slice(0, 4) + '-12-31'}, b = dalamMasa(S, pd), sering = ada(/sering/), l = kelompokkan(b, x => g === 'supplier' ? x.s[2] : g === 'kategori' ? x.k : x.s[3], x => x.n).sort((x, y) => (sering ? y.n - x.n : y.j - x.j) * (ada(/terkecil/) ? -1 : 1)), t = jumlahKan(b, x => x.n), J = {supplier: 'SUPPLIER', kategori: D.budget.judulKategori, item: 'NAMA ITEM'}[g];
+      if (l.length) return {teks: `Pembelian${masaTanya(pd)} total ${rp(t)}. ${ada(/terkecil/) ? 'Terkecil' : 'Teratas'}: ${l[0].k}, ${rp(l[0].j)} (${num(Math.round(l[0].j / t * 1000) / 10)}%).`, judul: [J, 'JUMLAH PEMBELIAN', 'TOTAL BELI', '%'], baris: (p.batas ? l.slice(0, p.batas) : l).map(x => [x.k, x.n, Math.round(x.j), Math.round(x.j / t * 1000) / 10]), nama: 'Pembelian per ' + g, menu: 'dash', unduh: p.unduh};
+    }
+  }
+  // riwayat pemakaian
+  if (!bolehAs('pemakaian') || !ada(/pakai|makai|ganti|pasang|boros|irit|hemat|biaya|unit|rusak|sampai kapan|berapa lama|bertahan|riwayat|terakhir|kapan|service/) && unit.length < 2 || ada(/purchase order|\bpo\b|opname|budget|kepatuhan/)) return null;
+  if (ada(/bulan (ini|lalu)|januari|februari|maret|april|\bmei\b|juni|juli|agustus|september|oktober|november|desember/) && ada(/boros|hemat/) && !ada(/unit|barang|kategori/)) return null;
+  const R = await riwayatPakai(); if (!R) return null;
+  const UR = unitTanya(q, R.map(x => x.s[1]).concat(unit)), k = itemTanya(p, R.map(x => x.s[5]).concat(D1 ? jadwal().map(x => x.s[4]) : [])), ck = k.length ? cocokUtama(R.map(x => x.s[5]), k) : () => true, pas = R.filter(x => (!UR.length || UR.includes(x.s[1])) && ck(x.s[5])), JP = ['TGL PASANG', 'NO. UNIT', 'NAMA SPAREPART', 'PART NUMBER/NO SERI', 'QTY', 'KM/HM PASANG'], bp = l => l.map(x => [x.s[0], x.s[1], x.s[5], x.s[6], x.s[7], x.s[9]]);
+  // biaya sparepart unit tertentu, atau perbandingan beberapa unit
+  if (UR.length && (ada(/biaya|pengeluaran|\buang\b|habis berapa/) || UR.length > 1 && ada(/banding|dibanding|\bvs\b|lebih/)) && !ada(/budget|butuh|rencana|depan/)) {
+    const pd = p.dari ? p : {dari: geserBulan(kini, -11) + '-01', sampai: kini + '-31'}, ms = p.dari ? masaTanya(p) : ' 12 bulan terakhir', b = dalamMasa(pas, pd), l = UR.map(u => ({u: u, b: b.filter(x => x.s[1] === u)})).map(x => ({...x, j: jumlahKan(x.b, biaya)})).sort((x, y) => y.j - x.j), it = kelompokkan(b, x => x.s[5], biaya).sort((x, y) => y.j - x.j), jd = D1 ? terlambat() : [];
+    return {teks: l.map(x => `${x.u}${ms}: ${D1 ? rp(x.j) + ' dari ' : ''}${num(x.b.length)} penggantian.`).join('\n'), poin: UR.length > 1 && D1 ? [l[1].j ? `${l[0].u} lebih besar ${rp(l[0].j - l[1].j)} dari ${l[1].u}` : '', `Service lewat jadwal: ${l.map(x => `${x.u} ${num(jd.filter(y => y.s[0] === x.u).length)}`).join(', ')}`].filter(Boolean) : [], judul: ['NAMA SPAREPART', ...(UR.length > 1 ? l.map(x => 'BIAYA ' + x.u) : ['BERAPA KALI', 'QTY DIPAKAI', 'PERKIRAAN BIAYA'])], baris: it.map(x => [x.k, ...(UR.length > 1 ? l.map(y => Math.round(jumlahKan(x.b.filter(z => z.s[1] === y.u), biaya))) : [x.n, bulat(jumlahKan(x.b, qtyPakai)), Math.round(x.j)])]), akhir: 'Biaya dihitung dari QTY dikali harga beli terakhir.', nama: 'Biaya ' + UR.join(' '), menu: 'dash', unduh: p.unduh};
+  }
+  if ((UR.length || k.length) && ada(/berapa (kali|x)\b/)) { const b = dalamMasa(pas, p); return {teks: `${k.length ? k.join(' ') : 'Sparepart'}${UR.length ? ' di ' + namaKe(UR) : ''} diganti ${num(b.length)} kali${masaTanya(p)}${b.length ? `, terakhir ${tgl(b[0].t)}` : ''}.`, ...(b.length ? {judul: JP, baris: bp(b)} : {}), nama: 'Riwayat penggantian', menu: 'dash', unduh: p.unduh}; }
+  // unit paling boros
+  if (!UR.length && ada(/\bunit\b/) && ada(/boros|irit|hemat|(paling|ter)\w*.*(biaya|mahal|banyak|sering|rusak|ganti)|(biaya|ganti|rusak).*(paling|ter(besar|banyak|kecil))|biaya.*(per|tiap|setiap|semua) unit/) && !k.length) {
+    const pd = p.dari ? p : {dari: geserBulan(kini, -11) + '-01', sampai: kini + '-31'}, l = kelompokkan(dalamMasa(R, pd), x => x.s[1], biaya), uang = D1 && l.some(x => x.j), kecil = ada(/irit|hemat|terkecil|sedikit/); if (!l.length) return {teks: `Belum ada pemakaian${masaTanya(pd)}.`};
+    l.sort((x, y) => (uang ? y.j - x.j : y.n - x.n) * (kecil ? -1 : 1)); const a = l[0], bs = kelompokkan(a.b, x => x.s[5], biaya).sort((x, y) => y.j - x.j || y.n - x.n);
+    return {teks: `${kecil ? 'Paling irit' : ada(/boros/) ? 'Paling boros' : 'Paling besar'}${p.dari ? masaTanya(p) : ' 12 bulan terakhir'}: ${a.k}, ${uang ? 'perkiraan biaya sparepart ' + rp(a.j) + ' dari ' : ''}${num(a.n)} penggantian.`, poin: [`Terbesar di ${a.k}: ${namaKe(bs.slice(0, 3).map(x => x.k + (x.j ? ` (${rp(x.j)})` : '')))}`], judul: ['NO. UNIT', 'JUMLAH PENGGANTIAN', ...(uang ? ['PERKIRAAN BIAYA'] : [])], baris: l.map(x => [x.k, x.n, ...(uang ? [Math.round(x.j)] : [])]), rapat: 1, akhir: uang ? 'Biaya dihitung dari QTY dikali harga beli terakhir.' : '', nama: 'Biaya per unit', menu: 'dash'};
+  }
+  // barang ini dipakai unit apa
+  if (k.length && !UR.length && ada(/unit (apa|mana)|(untuk|di) unit|unit.*(pakai|cocok)|(pakai|pasang)\w* di\s?mana|cocok/)) {
+    const l = kelompokkan(dalamMasa(pas, p), x => x.s[1], qtyPakai).sort((x, y) => y.n - x.n); if (l.length) return {teks: `${k.join(' ')} pernah dipasang di ${num(l.length)} unit: ${namaKe(l.slice(0, 8).map(x => x.k))}.`, judul: ['NO. UNIT', 'BERAPA KALI', 'QTY DIPAKAI', 'TERAKHIR'], baris: l.map(x => [x.k, x.n, bulat(x.j), 'D:' + x.t]), nama: 'Pemakaian ' + k.join(' '), menu: tampilMenu('pemakaian') ? 'pemakaian' : 'dash'};
+    if (!p.dari) return {teks: `${k.join(' ')} belum pernah tercatat dipasang di unit mana pun.`};
+  }
+  // rata-rata, dan cukup sampai kapan
+  if (k.length && ada(/rata|per bulan|sebulan|sampai kapan|berapa lama lagi|bertahan|berapa bulan/) && !ada(/beli|belanja|harga|sudah berapa/)) {
+    const bl = Array.from({length: 12}, (_, i) => geserBulan(HARI.slice(0, 7), i - 12)), per = bl.map(m => bulat(jumlahKan(pas.filter(x => x.t.slice(0, 7) === m), qtyPakai))), r = jumlahKan(per, x => x) / 12, nm = [...new Set(pas.map(x => x.s[5]))]; if (!pas.length) return null;
+    const s = ada(/rata|per bulan|sebulan/) && !ada(/sampai|bertahan|lama/) ? null : await stokNama(), st0 = s ? jumlahKan([...s.values()].filter(x => ck(x.nama)), x => Math.max(0, x.n)) : null, lm = r && st0 !== null ? st0 / r : null, jd = D1 ? jadwal().filter(x => ck(x.s[4]) && x.t >= HARI).sort((a, z) => a.t < z.t ? -1 : 1)[0] : null;
+    return {teks: st0 !== null ? (lm === null ? `${k.join(' ')}: stok ${num(st0)}, tetapi tidak ada pemakaian dalam 12 bulan terakhir.` : `${k.join(' ')}: stok ${num(st0)} cukup untuk sekitar ${lm < 1 ? num(Math.max(0, Math.round(lm * 30))) + ' hari' : num(Math.round(lm * 10) / 10) + ' bulan'}, kira-kira sampai ${tgl(new Date(Date.parse(HARI) + lm * 30.4 * 864e5).toISOString().slice(0, 10))}.`) : `Rata-rata pemakaian ${k.join(' ')} ${num(Math.round(r * 10) / 10)} per bulan dalam 12 bulan terakhir${UR.length ? ' di ' + namaKe(UR) : ''}.`, poin: [st0 !== null ? `Rata-rata pemakaian ${num(Math.round(r * 10) / 10)} per bulan` : `Total setahun ${num(jumlahKan(per, x => x))}`, jd ? `Jadwal ganti terdekat ${jd.s[0]} tanggal ${tgl(jd.t)}` : '', nm.length > 1 ? `Gabungan dari ${namaKe(nm.slice(0, 5))}${nm.length > 5 ? ' dan lainnya' : ''}` : ''].filter(Boolean), judul: ['BULAN', 'QTY DIPAKAI'], baris: bl.map((m, i) => [namaBulan(m), per[i]]), rapat: 1, nama: 'Pemakaian ' + k.join(' '), menu: 'dash'};
+  }
+  // satu unit: kapan terakhir dan kapan lagi
+  if (UR.length && ada(/kapan|terakhir|lagi|berapa lama|sudah lama|jadwal|riwayat|ganti|berapa hari/) && !ada(/lewat|terlambat|\b(km|hm)\b/)) {
+    const j = D1 ? jadwal().filter(x => UR.includes(x.s[0]) && ck(x.s[4])).sort((a, z) => a.t < z.t ? -1 : 1) : [], a = pas[0], poin = [], n = a ? selisih(a.t) : 0; if (!a && !j.length) return k.length ? {teks: `Belum ada catatan ${k.join(' ')} di ${namaKe(UR)}.`} : null;
+    const dulu = kelompokkan(j, x => x.s[4], () => 1).map(x => x.b[0]);
+    if (k.length || ada(/riwayat|terakhir/)) { if (dulu.length) poin.push(...dulu.slice(0, 4).map(x => `${x.s[4]}: ${x.t < HARI ? 'seharusnya sudah diganti sejak' : 'jadwal berikutnya'} ${tgl(x.t)}`));
+      const lg = ada(/lagi|berikut|jadwal/) && dulu[0] ? `${dulu[0].s[4]} di ${dulu[0].s[0]} ${dulu[0].t < HARI ? 'seharusnya sudah diganti sejak' : 'dijadwalkan diganti'} ${tgl(dulu[0].t)}. ` : ''; if (lg) poin.shift();
+      return {teks: lg + (a ? `${a.s[5]} di ${a.s[1]} terakhir diganti ${tgl(a.t)}, ${num(Math.abs(n))} hari yang lalu${typeof a.s[9] === 'number' ? ` pada ${num(a.s[9])} KM/HM` : ''}.` : `Belum ada catatan penggantian ${k.join(' ')} di ${namaKe(UR)}.`), poin: poin, ...(pas.length > 1 ? {judul: JP, baris: bp(dalamMasa(pas, p).length ? dalamMasa(pas, p) : pas)} : {}), nama: 'Riwayat ' + UR[0], menu: 'dash', unduh: p.unduh}; }
+  }
+  // paling sering dipakai
+  if (ada(/sering|paling banyak|terbanyak|(paling|ter)\w* rusak/) && ada(/pakai|makai|ganti|pasang|rusak/) && !k.length) {
+    const b = dalamMasa(pas, p), l = kelompokkan(b, x => x.s[5], qtyPakai).sort((x, y) => y.n - x.n); if (!l.length) return {teks: `Belum ada pemakaian${masaTanya(p)}${UR.length ? ' di ' + namaKe(UR) : ''}.`};
+    return {teks: `Paling sering dipakai${UR.length ? ' di ' + namaKe(UR) : ''}${masaTanya(p)}: ${l[0].k}, ${num(l[0].n)} kali. Berikutnya ${namaKe(l.slice(1, 4).map(x => `${x.k} (${num(x.n)})`))}.`, judul: ['NAMA SPAREPART', 'BERAPA KALI', 'QTY DIPAKAI', 'TERAKHIR'], baris: (p.batas ? l.slice(0, p.batas) : l).map(x => [x.k, x.n, bulat(x.j), 'D:' + x.t]), nama: 'Paling sering dipakai', menu: 'dash', unduh: p.unduh};
+  }
+  return null;
+}
+/* Ringkasan siap kirim untuk atasan, dengan rincian di Excel. */
+async function laporanSingkat(p) {
+  const kini = D.budget.kini, m = p.dari && p.dari.slice(0, 7) <= kini ? p.dari.slice(0, 7) : kini, l = geserBulan(m, -1), a = totalBulan(m), b = totalBulan(l), r = rencanaUtuh(m), S = beliSemua().filter(x => x.t.slice(0, 7) === m), kt = kelompokkan(S, x => x.k, x => x.n).sort((x, y) => y.j - x.j), P = m === D.kepatuhan.bulan ? D.kepatuhan.baris : (D.kepatuhan.riwayat || {})[m] || [], tl = terlambat(), pb = perluBeli(), tg = bolehAs('po') ? (po.daftar || []).filter(x => x.status === 'MENUNGGU') : [], dn = butuh().filter(x => x.t.slice(0, 7) === geserBulan(kini, 1));
+  const poin = [`Pembelian ${rp(a)}${b ? `, ${naikTurun(persen(a, b))} dari ${namaBulan(l)}` : ''}${r ? ` dan ${num(Math.round(a / r * 100))}% dari rencana ${rp(r)}` : ''}`];
+  if (kt.length) poin.push(`Pengeluaran terbesar: ${namaKe(kt.slice(0, 3).map(x => `${x.k} (${rp(x.j)})`))}`);
+  if (P.length) poin.push(`Kepatuhan service ${num(persenPatuh(P))}%, ${num(P.filter(x => x.ok).length)} dari ${num(P.length)}`);
+  if (m === kini) { poin.push(`${num(tl.length)} jadwal service sudah lewat`, `${num(pb.length)} barang di bawah minimum stok${pb.length ? `, perkiraan biaya ${rp(jumlahKan(pb, x => x.biaya))}` : ''}`, `DEADSTOCK ${num(D.stok.dead.length)} barang senilai ${rp(jumlahKan(D.stok.dead, beliDead))}`); if (tg.length) poin.push(`${num(tg.length)} Purchase Order menunggu approval, total ${rp(jumlahKan(tg, x => x.total))}`); poin.push(`Kebutuhan ${namaBulan(geserBulan(kini, 1))} menurut jadwal ${rp(jumlahKan(dn, x => x.n))}`); }
+  const K = {judul: [D.budget.judulKategori, 'JUMLAH PEMBELIAN', 'TOTAL BELI'], baris: kt.map(x => [x.k, x.n, Math.round(x.j)])};
+  return {teks: `Laporan ${USAHA[usaha].nama}, ${namaBulan(m)}:`, poin: poin, ...K, rapat: 1, nama: 'Laporan ' + namaBulan(m), menu: 'dash', unduh: p.unduh, lembar: [{nama: 'Ringkasan', judul: ['RINGKASAN'], baris: poin.map(x => [x])}, {nama: 'Pembelian per kategori', ...K}, {nama: 'Rincian pembelian', judul: [D.budget.judulKategori, ...D.budget.judulBelanja], baris: S.map(x => [x.k, ...x.s])}, {nama: 'Service lewat jadwal', judul: D.service.judul, baris: tl.map(x => x.s)}, {nama: 'Perlu dibeli', ...tabelBeli(pb)}]};
+}
+async function otak(q, p, asli) {
   const ada = re => re.test(q), kata = q.split(' '), dash = tampilMenu('dash');
   if (kata.length <= 5 && ada(/^(halo+|hai+|hi|hello|hey|hei|assalam\w*|permisi|pagi|siang|sore|malam|selamat (pagi|siang|sore|malam)|tes|test|p)\b/)) return {teks: `Halo, ${saya.nama.trim().split(/\s+/)[0]}! Saya Mini BLNX. Mau saya bantu apa? Tulis saja dengan bahasa biasa, atau kirim foto barcode.`, contoh: 1};
   if (ada(/\b(makasih|terima ?kasih|thanks|thank you|thx|trims|mantap|oke? sip|sip)\b/) && kata.length <= 6) return {teks: 'Sama-sama! Kalau ada lagi, tulis saja di sini.'};
-  if (ada(/siapa (kamu|anda|lu|lo)|(kamu|anda) (siapa|bisa apa|bisa bantu)|bisa (apa|bantu apa)/)) return {teks: 'Saya Mini BLNX. Yang bisa saya kerjakan:', poin: ['Menjawab soal stok, pembelian, service, budget, KM/HM, pemakaian, dan Purchase Order', 'Memberi saran barang yang perlu dibeli beserta alasannya', 'Membandingkan pengeluaran antar bulan dan harga antar supplier', 'Memproses foto: barang keluar, stock opname, pemakaian, dan lampiran PO', 'Menyiapkan file Excel dari jawaban mana pun'], contoh: 1};
+  if (ada(/siapa (nama )?(kamu|anda|lu|lo)|nama ?(kamu|mu)\b|(kamu|anda) (siapa|bisa apa|bisa bantu)|bisa (apa|bantu apa)/)) return {teks: 'Saya Mini BLNX. Yang bisa saya kerjakan:', poin: ['Menjawab soal stok, pembelian, service, budget, KM/HM, pemakaian, dan Purchase Order', 'Memberi saran barang yang perlu dibeli beserta alasannya', 'Membandingkan pengeluaran antar bulan dan harga antar supplier', 'Memproses foto: barang keluar, stock opname, pemakaian, dan lampiran PO', 'Menyiapkan file Excel dari jawaban mana pun'], contoh: 1};
   if (p.jenis === 'bantuan') return null;
+  const an = await analisis(q, p, asli); if (an) return an;
+  const lj = await tanyaLaju(q); if (lj) return lj;
   const sb = await sisaBarang(q, p); if (sb) return sb;
   if (dash && !D) await muat();
   const D1 = dash && D;
@@ -1865,7 +2078,7 @@ const teksBaris = b => T(b.s.map(v => String(v).startsWith('D:') ? '' : v).join(
 /* Pembaca pertanyaan tanpa AI: cukup dari kata kuncinya. */
 const NAMA_DATA = [['biaya', /\bjasa\b|ongkir|biaya (kirim|bubut|las|tambal|transfer|bongkar|poles)|(tambal ban|bubut)/], ['opname', /opname|stok fisik/], ['keluar', /barang keluar|barang yang keluar/], ['pemakaian', /pemakaian|pemasangan|dipasang|terpasang|riwayat ganti|pernah ganti|\bdipakai\b/], ['kmhm', /km\/?hm|\bkm\b|\bhm\b|kilometer|jam kerja/], ['rencana', /rencana kerja/], ['po', /purchase order|\bpo\b/], ['kepatuhan', /kepatuhan|patuh/], ['nonservice', /non ?-?service/], ['service', /service|servis/],
   ['deadstock', /dead ?stoc?k|barang mati/], ['minimum', /minimum|kurang|perlu dibeli|menipis|hampir habis/], ['budget', /budget|anggaran|jadwal penggantian/], ['pembelian', /beli|belanja|pengeluaran|supplier|suplier|harga|mahal|murah/], ['stok', /stoc?k|sisa/]];
-const KATA_UMUM = new Set('saya aku mau ingin cari carikan mencari tampilkan lihat lihatkan tolong minta buat buatkan unduh unduhkan download file excel data daftar semua yang di ke dari sampai dan atau dengan untuk pada ada apa apakah berapa mana siapa kapan total jumlah nilai rekap laporan ini itu bulan tahun hari minggu lalu depan kemarin terakhir terbaru terlama terbesar terkecil terbanyak termahal termurah tertinggi terendah paling banyak besar kecil mahal murah teratas top per setiap tiap menurut berdasarkan item barang sparepart unit kategori supplier suplier status stok stock sisa pembelian beli dibeli belanja pengeluaran harga pemakaian pemasangan dipasang terpasang dipakai riwayat pernah ganti penggantian jadwal service servis non nonservice budget anggaran rencana kerja kepatuhan patuh deadstock dead minimum minus kurang perlu menipis hampir habis purchase order po km hm km/hm kilometer jam sudah belum lewat terlambat batas bantu web nya dong ya tersedia masih saja actual aktual realisasi hasil opname fisik selisih keluar gimana kenapa sebab penyebab bandingkan dibandingkan perbandingan banding vs naik turun cukup aman harus wajib mesti sebaiknya bagusnya butuh pesan prioritas rekomendasi saran mendesak urgent kondisi keadaan situasi ringkasan ringkas rangkum penting perhatian tidak juga sama lagi coba kasih sekarang kalau terus banget tapi karena bisa sih kok nih tuh deh lah kan biaya boros hemat tinggal bertahan pakai banyaknya perkiraan kira kira-kira hai halo kak pak bu bang mas mbak min admin punya kita kami kamu anda dulu nanti besok siap siapkan info informasi tentang soal mengenai cocok sesuai paling tolongnya mohon jadi supaya biar gudang tersisa murah jasa menunggu disetujui perhatikan yaitu misal misalnya jangan input catat simpan masukkan upload gede kosong oke ok'.split(' '));
+const KATA_UMUM = new Set('beda berbeda lebih urutkan tadi saya aku mau ingin cari carikan mencari tampilkan lihat lihatkan tolong minta buat buatkan unduh unduhkan download file excel data daftar semua yang di ke dari sampai dan atau dengan untuk pada ada apa apakah berapa mana siapa kapan total jumlah nilai rekap laporan ini itu bulan tahun hari minggu lalu depan kemarin terakhir terbaru terlama terbesar terkecil terbanyak termahal termurah tertinggi terendah paling banyak besar kecil mahal murah teratas top per setiap tiap menurut berdasarkan item barang sparepart unit kategori supplier suplier status stok stock sisa pembelian beli dibeli belanja pengeluaran harga pemakaian pemasangan dipasang terpasang dipakai riwayat pernah ganti penggantian jadwal service servis non nonservice budget anggaran rencana kerja kepatuhan patuh deadstock dead minimum minus kurang perlu menipis hampir habis purchase order po km hm km/hm kilometer jam sudah belum lewat terlambat batas bantu web nya dong ya tersedia masih saja actual aktual realisasi hasil opname fisik selisih keluar gimana kenapa sebab penyebab bandingkan dibandingkan perbandingan banding vs naik turun cukup aman harus wajib mesti sebaiknya bagusnya butuh pesan prioritas rekomendasi saran mendesak urgent kondisi keadaan situasi ringkasan ringkas rangkum penting perhatian tidak juga sama lagi coba kasih sekarang kalau terus banget tapi karena bisa sih kok nih tuh deh lah kan biaya boros hemat tinggal bertahan pakai banyaknya perkiraan kira kira-kira hai halo kak pak bu bang mas mbak min admin punya kita kami kamu anda dulu nanti besok siap siapkan info informasi tentang soal mengenai cocok sesuai paling tolongnya mohon jadi supaya biar gudang tersisa murah jasa menunggu disetujui perhatikan yaitu misal misalnya jangan input catat simpan masukkan upload gede kosong oke ok'.split(' '));
 function bacaTanya(t) {
   const q = ' ' + t.toLowerCase().replace(/[?!,;"]/g, ' ').replace(/\s+/g, ' ') + ' ', p = {jenis: 'data', data: '', kata: [], dari: null, sampai: null, kelompok: 'tidak', urut: 'tidak', batas: null, angka: 'semua', unduh: /unduh|download|excel|\bfile\b/.test(q), menu: 'tidak', pesan: ''}, m0 = HARI.slice(0, 7);
   let sisa = q;
@@ -1890,7 +2103,7 @@ function bacaTanya(t) {
   if (p.jenis === 'bantuan') { const [k, x] = BANTUAN.find(b => b[0].test(q)) || [null, ['tidak', 'Tulis apa yang ingin dicari, misalnya nama item, unit, supplier, atau bulannya.']]; p.menu = x[0]; p.pesan = x[1]; }
   return p;
 }
-const BANTUAN = [[/opname|barcode/, ['opname', 'Cetak barcode di STOCK OPNAME lalu tempel di barangnya. Saat opname, foto labelnya, upload semua fotonya sekaligus, periksa jumlahnya, lalu tekan Finish.']], [/keluar/, ['keluar', 'Upload foto barcode barangnya, periksa QTY, lalu tekan Finish. Bisa juga kirim fotonya ke saya dengan tulisan "barang keluar".']], [/approv|setuju/, ['approval', 'Buka APPROVAL, pilih Purchase Order yang menunggu, lalu setujui atau tolak.']], [/purchase order|\bpo\b/, ['pembelian', 'Isi data PO, lengkapi lampiran stok dan perbandingan harga, lalu ajukan.']], [/km|hm|rencana kerja/, ['harian', 'Pilih tanggal, isi unit yang ada angkanya saja, lalu tekan Finish.']], [/pakai|pasang/, ['pemakaian', 'Isi semua kolom pemakaian, lalu tekan Finish.']], [/harga/, ['harga', 'Pilih item, isi harga pembanding dan qty, lalu tekan Unduh PDF.']], [/stoc?k/, ['stok', 'Pilih item dan isi qty, lalu tekan Unduh PDF.']], [/beli/, ['beli', 'Isi semua kolom pembelian, lalu tekan Finish.']], [/unduh|download|excel/, ['tidak', 'Tekan tombol Unduh Excel di kanan atas menu, atau tulis data yang ingin diunduh di sini.']], [/password|akun/, ['akun', 'Password diganti oleh admin di menu AKUN.']]];
+const BANTUAN = [[/scan.*(keluar|ambil)|keluar.*scan/, ['keluar', 'Buka BARANG KELUAR, lalu scan barcode barangnya dengan alat scan atau tekan Kamera. Semua hasil scan masuk ke draft. Periksa QTY, lalu tekan Finish.']], [/scan|kamera/, ['keluar', 'Alat scan langsung bisa dipakai di BARANG KELUAR dan STOCK OPNAME, tinggal scan berurutan. Tanpa alat, tekan tombol Kamera lalu arahkan ke barcode, atau upload fotonya.']], [/(upload|unggah).*excel|excel.*(stok|opname)|pemutihan|selisih/, ['opname', 'Buka STOCK OPNAME lalu upload Excel yang kolom STOK AKHIR-nya sudah diisi. Periksa selisihnya, lalu simpan.']], [/opname|barcode/, ['opname', 'Cetak barcode di STOCK OPNAME lalu tempel di barangnya. Saat opname, foto labelnya, upload semua fotonya sekaligus, periksa jumlahnya, lalu tekan Finish.']], [/keluar/, ['keluar', 'Upload foto barcode barangnya, periksa QTY, lalu tekan Finish. Bisa juga kirim fotonya ke saya dengan tulisan "barang keluar".']], [/approv|setuju/, ['approval', 'Buka APPROVAL, pilih Purchase Order yang menunggu, lalu setujui atau tolak.']], [/purchase order|\bpo\b/, ['pembelian', 'Isi data PO, lengkapi lampiran stok dan perbandingan harga, lalu ajukan.']], [/km|hm|rencana kerja/, ['harian', 'Pilih tanggal, isi unit yang ada angkanya saja, lalu tekan Finish.']], [/pakai|pasang/, ['pemakaian', 'Isi semua kolom pemakaian, lalu tekan Finish.']], [/harga/, ['harga', 'Pilih item, isi harga pembanding dan qty, lalu tekan Unduh PDF.']], [/stoc?k/, ['stok', 'Pilih item dan isi qty, lalu tekan Unduh PDF.']], [/beli/, ['beli', 'Isi semua kolom pembelian, lalu tekan Finish.']], [/unduh|download|excel/, ['tidak', 'Tekan tombol Unduh Excel di kanan atas menu, atau tulis data yang ingin diunduh di sini.']], [/password|akun/, ['akun', 'Password diganti oleh admin di menu AKUN.']]];
 const JKEL = {supplier: 'SUPPLIER', unit: 'NO. UNIT', kategori: 'KATEGORI', item: 'NAMA ITEM', bulan: 'BULAN', status: 'STATUS'};
 async function jalankan(p, ai) {
   if (p.jenis === 'bantuan') return {teks: p.pesan, menu: p.menu};
@@ -1910,10 +2123,10 @@ async function jalankan(p, ai) {
   } else if ((p.kata || []).length && asing.length === p.kata.length) b = [];
   if (d.v && p.angka !== 'semua') b = b.filter(x => p.angka === 'minus' ? x.v < 0 : p.angka === 'nol' ? x.v === 0 : x.v > 0);
   const kur = v => d.uang ? rp(v) : num(bulat(v)), tak = asing.length ? ` Tidak ditemukan: ${asing.join(', ')}.` : '';
-  if (!b.length && p.tebak) return {teks: `Saya belum menemukan "${p.kata.join(' ').toLowerCase()}". Boleh sebutkan nama barang, unit, atau supplier-nya? Contohnya seperti ini:`, contoh: 1};
+  if (!b.length && p.tebak) return {teks: `Saya belum menemukan "${p.kata.join(' ').toLowerCase()}" di web ini. Boleh sebutkan nama barang, unit, atau supplier-nya? Contohnya seperti ini:`, contoh: 1};
   if (!b.length) return {teks: `Tidak ada data ${d.nama} yang cocok.${tak}`, menu: d.menu};
   const jml = r.jumlah > b.length && p.data === 'pemakaian' ? r.jumlah : b.length, tot = d.v && !d.diam ? jumlahKan(b, x => x.v || 0) : null;
-  let judul = r.judul, baris, urut = p.urut, kel = JKEL[p.kelompok] && (p.kelompok === 'bulan' ? b.some(x => x.t) : b.some(x => x.g[p.kelompok]));
+  let judul = r.judul, baris, urut = p.urut === 'tidak' && p.data === 'stok' ? 'terbesar' : p.urut, kel = JKEL[p.kelompok] && (p.kelompok === 'bulan' ? b.some(x => x.t) : b.some(x => x.g[p.kelompok]));
   if (kel) {
     const o = new Map(); b.forEach(x => { const k = p.kelompok === 'bulan' ? x.t.slice(0, 7) : T(x.g[p.kelompok]) || '-', y = o.get(k) || [k, 0, 0]; y[1]++; y[2] += x.v || 0; o.set(k, y); });
     const i = d.v ? 2 : 1; baris = [...o.values()]; judul = [JKEL[p.kelompok], 'JUMLAH', ...(d.v ? [(d.uang && !/TOTAL/.test(d.v) ? 'TOTAL ' : '') + d.v] : [])];
@@ -2037,7 +2250,8 @@ async function tanya(t) {
     if (!h && saya.ai) { try { const p = await api('tanyaAI', t, as.lalu, ringkasData());      // bila AI tidak bisa dipakai, logika di web menggantikan
       if (p && p.jenis === 'jawab' && p.pesan) h = {teks: p.pesan, menu: p.menu};
       else if (p) { h = await jalankan(p, 1); if (h.baris && h.baris.length) { const j = await api('jelaskanAI', t, hasilTeks(h)).catch(() => null); if (j) h.teks = j; } } } catch (e) { if (/Batas/.test(e.message)) toast(e.message); } }
-    if (!h) { const p = sambung(q, bacaTanya(q)); h = await otak(q, bacaTanya(q)); const bagian = h ? null : pecahTanya(q, p); if (bagian) { const l = []; for (const y of bagian) l.push(await jalankan(y)); const isi = l.filter(y => y.baris); if (isi.length > 1) { h = {teks: 'Ini datanya:', bagian: l, nama: isi.map(y => y.nama).join(' dan ').slice(0, 90), lembar: isi.map(y => ({nama: y.nama.slice(0, 31), judul: y.judul, baris: y.baris})), unduh: p.unduh}; } else if (isi.length) { h = isi[0]; h.teks = l.map(y => y.teks).join(' '); } } h = h || await jalankan(p); if (p.jenis === 'data' && p.data) as.p = p; }
+    if (!h) { const p = sambung(q, bacaTanya(q)); h = await otak(q, bacaTanya(q), t); const bagian = h ? null : pecahTanya(q, p); if (bagian) { const l = []; for (const y of bagian) l.push(await jalankan(y)); const isi = l.filter(y => y.baris); if (isi.length > 1) { h = {teks: 'Ini datanya:', bagian: l, nama: isi.map(y => y.nama).join(' dan ').slice(0, 90), lembar: isi.map(y => ({nama: y.nama.slice(0, 31), judul: y.judul, baris: y.baris})), unduh: p.unduh}; } else if (isi.length) { h = isi[0]; h.teks = l.map(y => y.teks).join(' '); } } h = h || await jalankan(p); if (p.jenis === 'data' && p.data) as.p = p; }
+    if (h.baris && h.baris.length && h.judul) as.tabel = {judul: h.judul, baris: h.baris, nama: h.nama, menu: h.menu}; else if (h.bagian) as.tabel = null;
     as.lalu = [as.lalu || '', 'Pengguna: ' + t, 'ASK BLNX: ' + [h.teks, ...(h.poin || [])].join(' ').slice(0, 500)].join('\n').slice(-2400);
   } catch (e) { h = {teks: e.message || 'Data tidak bisa diambil.'}; }
   if (saya !== siapa || usaha !== pt) return;
@@ -2053,7 +2267,7 @@ function sambung(q, p) {
   if (!lanjut && !p.dari && p.kelompok === 'tidak' && p.urut === 'tidak' && !p.unduh) return p;
   return {...a, kata: p.kata.length ? p.kata : a.kata, dari: p.dari || a.dari, sampai: p.sampai || a.sampai, kelompok: p.kelompok !== 'tidak' ? p.kelompok : a.kelompok, urut: p.urut !== 'tidak' ? p.urut : a.urut, batas: p.batas || a.batas, unduh: p.unduh};
 }
-function tutupAsisten(hapus) { const p = $('#ass'); if (p) p.remove(); $('#tny').style.display = ''; if (hapus) { foto = null; as.isi = []; as.lalu = as.p = as.tahan = null; as.berkas = []; as.sibuk = false; } }
+function tutupAsisten(hapus) { const p = $('#ass'); if (p) p.remove(); $('#tny').style.display = ''; if (hapus) { foto = null; as.isi = []; as.lalu = as.p = as.tahan = as.tabel = as.rw = null; as.berkas = []; as.sibuk = false; } }
 function bukaAsisten() {
   if ($('#ass')) return;
   const p = document.createElement('section'); p.id = 'ass'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Mini BLNX');
@@ -2126,6 +2340,37 @@ function gNotif() {
     try { AK = await api('simpanSetelan', {notif: N}); ak.nt = null; if (page === 'akun') gNotif(); toast('Penerima notifikasi disimpan'); }
     catch (x) { $('.err', el).textContent = x.message; e.target.disabled = false; e.target.textContent = 'Simpan penerima'; } };
 }
+/* ---- Kecepatan web (hanya admin) ---- */
+const LAJU = [['g', 'Lancar'], ['', 'Mulai melambat'], ['r', 'Berat']];
+const ARSIP = 'Data tahun lama sudah waktunya dipindahkan ke arsip. Minta Claude menyiapkannya, jangan dihapus sendiri.';
+const SARAN = {
+  simpan: ['Di Apps Script jalankan percepatSpreadsheet, lalu pasangPemicu. Bila dua hari kemudian masih lambat, kerjakan langkah berikutnya.', ARSIP],
+  hitung: [ARSIP],
+  jatah: ['Jatah harian Google hampir habis, jadi data diperbarui lebih jarang.', ARSIP],
+  isi: ['Pindahkan sheet buatan web lewat Spreadsheet penyimpanan di bawah.', ARSIP]
+};
+const saranLaju = L => { const s = [...new Set(L.sebab.flatMap(k => SARAN[k] || []))]; return [...s.filter(x => x !== ARSIP), ...s.filter(x => x === ARSIP)]; };
+const angkaLaju = L => [['Rata-rata menyimpan', L.simpan, 'detik'], ['Memperbarui data', L.hitung, 'detik'], ['Jatah Google hari ini', L.jatah, 'dari 90 menit'], ['Spreadsheet terisi', L.isi, '%']];
+function htmlLaju(L) {
+  if (!L) return '';
+  const w = LAJU[L.s], s = saranLaju(L);
+  return `<section class="card utuh" id="laj"><div class="baris"><b>Kecepatan web</b>${L.akhir ? `<span class="lc ${w[0]}">${w[1]}</span>` : '<span class="lc z">Sedang mengumpulkan data</span>'}</div><div class="kpis diamkpi">${angkaLaju(L).map(([n, v, u], i) => `<div class="kpi"><span>${L.sebab.includes(['simpan', 'hitung', 'jatah', 'isi'][i]) ? '<i class="dot"></i>' : ''}${n}</span><strong>${v === null || v === undefined ? '-' : num(v)}</strong> <small>${u}</small></div>`).join('')}</div>${s.length ? `<h4>Rekomendasi</h4><ol class="srn">${s.map(x => `<li>${x}</li>`).join('')}</ol>` : ''}</section>`;
+}
+/* Peringatan untuk admin; bila ditutup, muncul lagi besok. */
+function gLaju() {
+  const m = $('#main'), a = $('#lju'); let tutup = ''; try { tutup = localStorage.getItem('laju_tutup'); } catch (e) {}
+  if (!saya || !boleh('admin') || !saya.laju || page === 'akun' || tutup === HARI + saya.laju) { if (a) a.remove(); return; }
+  if (a) return;
+  const d = document.createElement('div'); d.id = 'lju'; d.setAttribute('role', 'status'); d.innerHTML = `<b>${saya.laju > 1 ? 'Web sudah berat' : 'Web mulai melambat'}</b><button type="button" class="btn kecil">Lihat rekomendasi</button><button type="button" class="btn alt kecil" aria-label="Tutup">✕</button>`;
+  const [l, x] = d.querySelectorAll('button'); l.onclick = () => { AK = null; buka('akun'); setTimeout(() => { const e = $('#laj'); if (e) e.scrollIntoView({block: 'center'}); }, 1200); }; x.onclick = () => { try { localStorage.setItem('laju_tutup', HARI + saya.laju); } catch (e) {} d.remove(); };
+  document.body.append(d);
+}
+async function tanyaLaju(q) {
+  if (!boleh('admin') || !/\b(web|sistem|spreadsheet|aplikasi|website)\b/.test(q) || !/\b(lambat|melambat|lemot|berat|kecepatan|cepat|lancar|ngelag|penuh|kapasitas)\b/.test(q)) return null;
+  const L = (await api('daftarAkun')).laju; if (!L) return null;
+  if (!L.akhir) return {teks: 'Data kecepatan masih dikumpulkan. Coba tanya lagi sekitar 15 menit lagi.'};
+  return {teks: ['Web masih lancar, belum ada yang perlu dilakukan.', 'Web mulai melambat.', 'Web sudah berat.'][L.s], poin: [...saranLaju(L), ...angkaLaju(L).filter(x => x[1] !== null).map(x => `${x[0]}: ${num(x[1])} ${x[2]}`)], menu: 'akun'};
+}
 function gAkun() {
   const E = ak.edit, diri = !!(E && E.diri), gb = j => { const v = j in ak.img ? ak.img[j] : E && E[j] || ''; return `<div class="gb">${v ? `<img alt="" src="${esc(v)}"><button type="button" class="btn alt kecil" data-hg="${j}">Hapus</button>` : ''}<input type="file" accept="image/*" data-gb="${j}"></div>`; };
   const m = $('#main'); m.querySelectorAll('section').forEach(x => x.remove());
@@ -2135,7 +2380,7 @@ function gAkun() {
   <div class="grid hak"><fieldset><legend>Perusahaan</legend><div class="izin">${Object.keys(USAHA).map(k => `<label><input type="checkbox" name="pt" value="${k}" ${diri || (E.pt || []).includes(k) ? 'checked' : ''} ${diri ? 'disabled' : ''}> ${USAHA[k].nama}</label>`).join('')}</div></fieldset><fieldset><legend>Menu yang muncul</legend><div class="izin">${MENU_PILIH.map(([k, n]) => `<label><input type="checkbox" name="menu" value="${k}" ${diri || (E.menu || []).includes(k) ? 'checked' : ''} ${diri ? 'disabled' : ''}> ${n}</label>`).join('')}</div></fieldset>
   <fieldset><legend>Kapasitas</legend><div class="izin">${PERAN.map(([k, n]) => `<label><input type="checkbox" name="peran" value="${k}" ${(E.peran || []).includes(k) ? 'checked' : ''}> ${n}</label>`).join('')}</div></fieldset></div>
   <div class="grid"><div class="f"><b>Tanda tangan digital</b>${gb('ttd')}</div><div class="f"><b>Cap</b>${gb('cap')}</div></div><p class="err" role="alert"></p><button class="btn">Simpan akun</button> <button type="button" class="btn alt" id="abt">Batal</button>${E.id && !diri ? ' <button type="button" class="btn alt" id="ahp">Hapus akun</button>' : ''}</form></section>` : ''}
-  <section class="card utuh"><div class="grid"><form id="fwa" autocomplete="off"><label class="f">Token Fonnte untuk WA otomatis ${AK.wa ? '<span class="tag g">✓ Aktif</span>' : '<span class="tag">Belum diisi</span>'}<input name="t" type="password" autocomplete="off"></label><p style="margin:10px 0 0"><button class="btn kecil">Simpan token</button>${AK.wa ? ' <button type="button" class="btn alt kecil" id="wah">Matikan</button>' : ''}</p></form>
+  ${htmlLaju(AK.laju)}<section class="card utuh"><div class="grid"><form id="fwa" autocomplete="off"><label class="f">Token Fonnte untuk WA otomatis ${AK.wa ? '<span class="tag g">✓ Aktif</span>' : '<span class="tag">Belum diisi</span>'}<input name="t" type="password" autocomplete="off"></label><p style="margin:10px 0 0"><button class="btn kecil">Simpan token</button>${AK.wa ? ' <button type="button" class="btn alt kecil" id="wah">Matikan</button>' : ''}</p></form>
   <div class="f"><b>Logo di Purchase Order</b><div class="gb"><img alt="" src="${esc(AK.logo)}"><input type="file" accept="image/*" id="lgo"></div></div></div><p class="err" id="ers" role="alert"></p></section><section class="card utuh" id="ntf"></section>
   <section class="card utuh" id="sis"><div class="grid hak"><form data-ss="alamat"><label class="f">Alamat web<input name="v" inputmode="url" placeholder="https://" value="${esc(AK.alamat || (DI_GITHUB ? location.origin + location.pathname : ''))}"></label><p style="margin:10px 0 0"><button class="btn kecil">Simpan alamat</button></p></form>
   <form data-ss="kunciAI" autocomplete="off"><label class="f">Kunci API Claude untuk ASK BLNX ${AK.ai ? '<span class="tag g">✓ Aktif</span>' : '<span class="tag">Belum diisi</span>'}<input name="v" type="password" autocomplete="off"></label><p style="margin:10px 0 0"><button class="btn kecil">Simpan kunci</button>${AK.ai ? ' <button type="button" class="btn alt kecil" id="aih">Matikan</button>' : ''}</p></form>
@@ -2184,14 +2429,14 @@ function tampilMasuk(pesan, pasang) {
   fm.onsubmit = async e => { e.preventDefault(); const v = n => fm.elements[n].value.trim(), b = $('.btn', fm);
     const kurang = [...fm.querySelectorAll('input')].filter(i => { i.classList.toggle('bad', !i.value.trim()); return !i.value.trim(); }); if (kurang.length) { kurang[0].focus(); return; }
     b.disabled = true; b.textContent = 'Memeriksa…';
-    try { saya = await (pasang ? panggilServer('pasangAdmin', v('kode'), {nama: v('nama'), wa: v('wa'), pin: v('pin')}) : panggilServer('masuk', v('nama'), v('pin'), bacaKenal()[T(v('nama'))] || '')); ADA_ADMIN = true; if (saya.kenal) { try { localStorage.setItem('kenal', JSON.stringify({...bacaKenal(), [T(saya.nama)]: saya.kenal})); } catch (e) {} delete saya.kenal; } catatAktif(true); simpanMasuk(); mulai(); }
+    try { saya = await (pasang ? panggilServer('pasangAdmin', v('kode'), {nama: v('nama'), wa: v('wa'), pin: v('pin')}) : panggilServer('masuk', v('nama'), v('pin'), bacaKenal()[T(v('nama'))] || '', ptLalu())); ADA_ADMIN = true; if (saya.kenal) { try { localStorage.setItem('kenal', JSON.stringify({...bacaKenal(), [T(saya.nama)]: saya.kenal})); } catch (e) {} delete saya.kenal; } catatAktif(true); AWAL = saya.awal || null; delete saya.awal; simpanMasuk(); mulai(); }
     catch (x) { $('.err', fm).textContent = x.message; b.disabled = false; b.textContent = pasang ? 'Buat akun' : 'Masuk'; } };
 }
 function keluar(pesan) {
-  kosongkanBarang(); saya = null; D = A = KM = AK = B = null; ak.edit = ak.nt = ak.pin = null; po.daftar = null; po.awal = null; po.isi = {}; po.lamp = {}; clearTimeout(siapkan.t); tutupPT(); clearTimeout(perbarui.t); antre.clear(); po.lihat = ap.lihat = null; po.f = poBaru(); segar = false;
+  kosongkanBarang(); saya = null; D = A = KM = AK = B = null; ak.edit = ak.nt = ak.pin = null; po.daftar = null; po.awal = null; po.isi = {}; po.lamp = {}; po.jalan = {}; po.rinci = null; clearTimeout(siapkan.t); tutupPT(); clearTimeout(perbarui.t); antre.clear(); po.lihat = ap.lihat = null; po.f = poBaru(); segar = false;
   Object.keys(FORM).forEach(k => delete FORM[k]);
   try { Object.keys(localStorage).filter(k => /^scm(_user|_v6|[789]_|10_)/.test(k)).forEach(k => localStorage.removeItem(k)); KUNCI.forEach(k => delete V[k]); } catch (e) {}
-  gambarNav(); tampilMasuk(pesan); gAN();
+  gambarNav(); tampilMasuk(pesan); gAN(); gLaju();
 }
 function mulai() {
   if (!saya.pt || !saya.menu) {      // tanda masuk dari versi lama; hak sebenarnya menyusul dari server
